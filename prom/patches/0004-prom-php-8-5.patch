@@ -1,0 +1,27 @@
+diff --git a/docker/apache-single-container/php.ini b/docker/apache-single-container/php.ini
+index 53caaf848..8c978f858 100644
+--- a/docker/apache-single-container/php.ini
++++ b/docker/apache-single-container/php.ini
+@@ -6,3 +6,7 @@ post_max_size = 40M
+ opcache.jit = tracing
+ opcache.jit_buffer_size = 100M
+ session.upload_progress.enabled = 0
++
++; Notices belong into the log, not into the page (printed before the headers, they break every request)
++display_errors = Off
++log_errors = On
+diff --git a/models/settings/EnvironmentConfigLoader.php b/models/settings/EnvironmentConfigLoader.php
+index 148d8f3cc..40766de7d 100644
+--- a/models/settings/EnvironmentConfigLoader.php
++++ b/models/settings/EnvironmentConfigLoader.php
+@@ -58,7 +58,9 @@ class EnvironmentConfigLoader
+         // Managed databases like Azure Database for MySQL only accept encrypted connections
+         $sslCa = self::getEnv('DB_SSL_CA');
+         if ($sslCa) {
+-            $config['attributes'] = [\PDO::MYSQL_ATTR_SSL_CA => $sslCa];
++            // The constant moved to Pdo\Mysql in PHP 8.4; using the old name is deprecated since 8.5
++            $sslCaAttribute = defined('Pdo\Mysql::ATTR_SSL_CA') ? 'Pdo\Mysql::ATTR_SSL_CA' : 'PDO::MYSQL_ATTR_SSL_CA';
++            $config['attributes'] = [constant($sslCaAttribute) => $sslCa];
+         }
+ 
+         // NOW() in the database has to agree with date() in PHP, or submission times are off by an hour or two
