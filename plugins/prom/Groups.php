@@ -159,6 +159,19 @@ class Groups
         return $policy;
     }
 
+    /** Who may submit something as long as the space is open */
+    public static function allowDelegates(Consultation $consultation): void
+    {
+        foreach ($consultation->motionTypes as $type) {
+            if (!$type->amendmentsOnly) {
+                $type->setMotionPolicy(self::policy($consultation, $type, self::DELEGATES));
+            }
+            $type->setAmendmentPolicy(self::policy($consultation, $type, self::DELEGATES));
+            $type->setCommentPolicy(self::policy($consultation, $type, [...self::DELEGATES, self::YOUTH]));
+            $type->save();
+        }
+    }
+
     /**
      * Creates the groups and sets what each of them may do. Starts without anybody having a right to vote.
      */
@@ -187,18 +200,17 @@ class Groups
         self::setMembers($consultation, self::VOTE, []);
         self::setMembers($consultation, self::PRESENT, []);
 
-        foreach ($consultation->motionTypes as $type) {
-            if (!$type->amendmentsOnly) {
-                $type->setMotionPolicy(self::policy($consultation, $type, self::DELEGATES));
-            }
-            $type->setAmendmentPolicy(self::policy($consultation, $type, self::DELEGATES));
-            $type->setCommentPolicy(self::policy($consultation, $type, [...self::DELEGATES, self::YOUTH]));
-            $type->save();
-        }
+        self::allowDelegates($consultation);
 
         $settings = self::settings($consultation);
         $settings->promMode = $mode;
         $settings->promPreparedFor = $consultation->id;
+        $settings->promFirstDay = null;
+        $settings->promLastDay = null;
+        $settings->promForced = null;
+        $settings->promState = null;
+        $settings->promDeleted = [];
+        $settings->maintenanceMode = false;
         $settings->promSecondDate = false;
         $settings->promVotesPublic = VotingBlock::VOTES_PUBLIC_ALL;
         $settings->promPresenceAt = null;

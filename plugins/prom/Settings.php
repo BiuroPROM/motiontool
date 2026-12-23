@@ -17,6 +17,19 @@ class Settings extends \app\models\settings\Consultation
      */
     public int $promPreparedFor = 0;
 
+    /** 'Y-m-d'; a Zjazd without dates is open until it is closed by hand */
+    public ?string $promFirstDay = null;
+    public ?string $promLastDay = null;
+
+    /** Spaces::OPEN or Spaces::CLOSED if the administration decided differently from the dates */
+    public ?string $promForced = null;
+
+    /** The state in force, see Spaces::apply() */
+    public ?string $promState = null;
+
+    /** @var array<int, array<string, mixed>> motion ID => deleted document, to be able to restore it */
+    public array $promDeleted = [];
+
     /** The second date of a Zjazd without quorum on the first one (§ 29 ust. 3) */
     public bool $promSecondDate = false;
 

@@ -15,7 +15,21 @@ class Votings
 {
     public static function item(VotingBlock $voting): ?IVotingItem
     {
-        return $voting->questions[0] ?? $voting->motions[0] ?? $voting->amendments[0] ?? null;
+        return self::items($voting)[0] ?? null;
+    }
+
+    /**
+     * Includes documents that have been deleted after the voting: its protocol has to remain complete.
+     *
+     * @return IVotingItem[]
+     */
+    public static function items(VotingBlock $voting): array
+    {
+        return [
+            ...array_filter($voting->questions, fn ($question): bool => !$question->isGeneralAbstention()),
+            ...Motion::find()->where(['votingBlockId' => $voting->id])->orderBy('id')->all(),
+            ...Amendment::find()->where(['votingBlockId' => $voting->id])->orderBy('id')->all(),
+        ];
     }
 
     /** @return array<string, mixed> */
