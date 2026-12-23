@@ -1,0 +1,119 @@
+diff --git a/commands/DatabaseController.php b/commands/DatabaseController.php
+index 7701a32dd..1fac8b7db 100644
+--- a/commands/DatabaseController.php
++++ b/commands/DatabaseController.php
+@@ -54,14 +54,19 @@ class DatabaseController extends Controller
+         $tablePrefix = AntragsgruenApp::getInstance()->tablePrefix;
+ 
+         if (in_array($tablePrefix . 'site', \Yii::$app->db->schema->getTableNames(), true)) {
+-            $this->stdout('Database is already initialized, nothing to do.' . "\n");
+-            return ExitCode::OK;
++            if (!$this->removeUnfinishedSchema($tablePrefix)) {
++                $this->stdout('Database is already initialized, nothing to do.' . "\n");
++                return ExitCode::OK;
++            }
++            $this->stdout('The previous initialization was interrupted before any data was stored, starting over.' . "\n");
+         }
+ 
+         foreach (['create.sql', 'data.sql'] as $file) {
+             $sql = (string)file_get_contents(__DIR__ . '/../assets/db/' . $file);
+             $sql = str_replace('###TABLE_PREFIX###', $tablePrefix, $sql);
+-            \Yii::$app->db->createCommand($sql)->execute();
++            /** @var \app\components\yii\DBConnection $db */
++            $db = \Yii::$app->db;
++            $db->executeSqlScript($sql);
+         }
+ 
+         // The web application caches table schemas for an hour, including the fact that a
+@@ -80,6 +85,45 @@ class DatabaseController extends Controller
+         return ExitCode::OK;
+     }
+ 
++    /**
++     * If create.sql stopped halfway, the tables exist without primary keys, and no site can ever be created.
++     * Only in this case, and only if there is no user, site, consultation or motion, the tables are removed again.
++     *
++     * @return bool true if an unfinished schema was removed
++     */
++    private function removeUnfinishedSchema(string $tablePrefix): bool
++    {
++        $db = \Yii::$app->db;
++        $siteTable = $db->schema->getTableSchema($tablePrefix . 'site', true);
++        if ($siteTable === null || ($siteTable->columns['id']->autoIncrement ?? false)) {
++            return false;
++        }
++
++        $create = (string)file_get_contents(__DIR__ . '/../assets/db/create.sql');
++        preg_match_all('/CREATE TABLE `###TABLE_PREFIX###(\w+)`/', $create, $matches);
++        $existing = array_map('strtolower', $db->schema->getTableNames('', true));
++        $tables = array_values(array_filter(
++            array_map(fn(string $name): string => $tablePrefix . $name, $matches[1]),
++            fn(string $name): bool => in_array(strtolower($name), $existing, true)
++        ));
++
++        foreach (['user', 'site', 'consultation', 'motion'] as $name) {
++            if (in_array($tablePrefix . $name, $tables, true)
++                && (int)$db->createCommand('SELECT COUNT(*) FROM ' . $db->quoteTableName($tablePrefix . $name))->queryScalar() > 0) {
++                return false;
++            }
++        }
++
++        $db->createCommand('SET FOREIGN_KEY_CHECKS = 0')->execute();
++        foreach ($tables as $table) {
++            $db->createCommand()->dropTable($table)->execute();
++        }
++        $db->createCommand('SET FOREIGN_KEY_CHECKS = 1')->execute();
++        $db->schema->refresh();
++
++        return true;
++    }
++
+     /**
+      * Creates the tables
+      *
+diff --git a/components/yii/DBConnection.php b/components/yii/DBConnection.php
+index 49c7c0c82..b3e3bc11e 100644
+--- a/components/yii/DBConnection.php
++++ b/components/yii/DBConnection.php
+@@ -43,6 +43,41 @@ class DBConnection extends \yii\db\Connection
+         }
+     }
+ 
++    /**
++     * Azure Database for MySQL sets sql_generate_invisible_primary_key=ON by default. create.sql and many
++     * migrations create tables first and add their primary keys afterwards, which then fails with
++     * "Multiple primary key defined". Only the console creates tables, so it is switched off there.
++     */
++    protected function initConnection(): void
++    {
++        parent::initConnection();
++
++        if (\Yii::$app instanceof \yii\console\Application) {
++            try {
++                $this->pdo->exec('SET SESSION sql_generate_invisible_primary_key = OFF');
++            } catch (\PDOException $e) {
++                // Unknown to MariaDB / MySQL < 8.0.30, or not permitted. The latter is noticed by executeSqlScript().
++            }
++        }
++    }
++
++    /**
++     * Executes a script of several statements. PDO reports only errors of the first statement
++     * unless all results are fetched, so a schema could be left half-created without any message.
++     */
++    public function executeSqlScript(string $sql): void
++    {
++        $this->open();
++        $statement = $this->pdo->query($sql);
++        if ($statement === false) {
++            throw new \yii\db\Exception('Could not execute the SQL script');
++        }
++        while ($statement->nextRowset()) {
++            // errors of the following statements are thrown here
++        }
++        $statement->closeCursor();
++    }
++
+     public static function executePlainQuery(string $sql): void
+     {
+         $sql = str_replace('###TABLE_PREFIX###', AntragsgruenApp::getInstance()->tablePrefix, $sql);
