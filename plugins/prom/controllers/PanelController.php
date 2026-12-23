@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\plugins\prom\controllers;
+
+use app\components\UrlHelper;
+use app\controllers\Base;
+use app\models\db\{User, VotingBlock};
+use app\models\exceptions\{FormError, Internal, ResponseException};
+use app\models\http\{HtmlErrorResponse, HtmlResponse, RedirectResponse, ResponseInterface};
+use app\models\settings\Privileges;
+use app\plugins\prom\{Circulation, Groups, Protocol, Settings, Votings};
+use yii\web\Response;
+
+class PanelController extends Base
+{
+    /** Everything that changes something is only reachable by POST, which Yii checks for a CSRF token */
+    private const READ_ONLY = ['index', 'circulations', 'protocol', 'summary'];
+
+    /** Who may vote and how the space is set up is up to the administration, not to whoever runs the votings */
+    private const ADMIN_ONLY = ['members', 'prepare', 'options', 'circulation-create', 'circulation-final', 'circulation-cancel'];
+
+    public function beforeAction($action): bool
+    {
+        if (!parent::beforeAction($action)) {
+            return false;
+        }
+        $this->forceLogin();
+        $privilege = in_array($action->id, self::ADMIN_ONLY, true) ? Privileges::PRIVILEGE_CONSULTATION_SETTINGS : Privileges::PRIVILEGE_VOTINGS;
+        if (!User::havePrivilege($this->consultation, $privilege, null)) {
+            throw new ResponseException(new HtmlErrorResponse(403, 'Brak uprawnień do panelu PROM.'));
+        }
+        if ($action->id !== 'members' && !in_array($action->id, self::READ_ONLY, true) && !$this->getHttpRequest()->isPost) {
+            throw new ResponseException(new HtmlErrorResponse(405, 'Tę operację wykonuje się przyciskiem w panelu PROM.'));
+        }
+        return true;
+    }
+
+    private function perform(string $backTo, string $success, callable $callback): RedirectResponse
+    {
+        try {
+            $callback();
+            $this->getHttpSession()->setFlash('success', $success);
+        } catch (FormError | Internal $e) {
+            $this->getHttpSession()->setFlash('error', $e->getMessage());
+        }
+        return new RedirectResponse(UrlHelper::createUrl('/prom/panel/' . $backTo));
+    }
+
+    private function votingId(): int
+    {
+        return (int)$this->getPostValue('votingId', 0);
+    }
+
+    public function actionIndex(): HtmlResponse
+    {
+        Votings::completeResults($this->consultation);
+        return new HtmlResponse($this->render('@app/plugins/prom/views/' . (Groups::isPrepared($this->consultation) ? 'index' : 'prepare')));
+    }
+
+    public function actionPrepare(): RedirectResponse
+    {
+        return $this->perform('members', 'Przestrzeń jest przygotowana. Teraz przypisz uczestników i zatwierdź prawo głosu.', function (): void {
+            $mode = (string)$this->getPostValue('mode', '');
+            if (!in_array($mode, [Settings::MODE_ZJAZD, Settings::MODE_RADA], true)) {
+                throw new FormError('Wybierz rodzaj przestrzeni.');
+            }
+            if (Groups::isPrepared($this->consultation)) {
+                throw new FormError('Ta przestrzeń jest już przygotowana.');
+            }
+            Groups::prepare($this->consultation, $mode);
+        });
+    }
+
+    public function actionMembers(): ResponseInterface
+    {
+        if (!Groups::isPrepared($this->consultation)) {
+            return new RedirectResponse(UrlHelper::createUrl('/prom/panel/index'));
+        }
+        if ($this->getHttpRequest()->isPost) {
+            return $this->perform('members', 'Zapisano uczestników i prawa głosu.', function (): void {
+                $ids = fn (string $name): array => array_map('intval', array_keys((array)$this->getPostValue($name, [])));
+                Votings::saveMembers($this->consultation, array_map('strval', (array)$this->getPostValue('category', [])), $ids('vote'), $ids('present'));
+            });
+        }
+        return new HtmlResponse($this->render('@app/plugins/prom/views/members'));
+    }
+
+    public function actionOptions(): RedirectResponse
+    {
+        return $this->perform('index', 'Zapisano ustawienia.', function (): void {
+            Votings::assertNothingOpen($this->consultation);
+            $settings = Groups::settings($this->consultation);
+            $settings->promSecondDate = (bool)$this->getPostValue('secondDate', false);
+            $settings->promVotesPublic = $this->getPostValue('votesPublic') === 'all' ? VotingBlock::VOTES_PUBLIC_ALL : VotingBlock::VOTES_PUBLIC_ADMIN;
+            Groups::saveSettings($this->consultation, $settings);
+        });
+    }
+
+    public function actionPresenceStart(): RedirectResponse
+    {
+        return $this->perform('index', 'Sprawdzanie obecności jest otwarte. Delegaci potwierdzają ją na stronie głównej.', fn () => Votings::startPresence($this->consultation));
+    }
+
+    public function actionPresenceClose(): RedirectResponse
+    {
+        return $this->perform('index', 'Lista obecnych jest gotowa.', fn () => Votings::closePresence($this->consultation));
+    }
+
+    public function actionBreak(): RedirectResponse
+    {
+        return $this->perform('index', 'Ogłoszono przerwę. Po niej sprawdź obecność.', fn () => Votings::startBreak($this->consultation));
+    }
+
+    public function actionVoteCreate(): RedirectResponse
+    {
+        return $this->perform('index', 'Głosowanie jest gotowe do otwarcia.', fn () => Votings::createFromPanel(
+            $this->consultation,
+            (string)$this->getPostValue('type', ''),
+            (string)$this->getPostValue('title', ''),
+            (string)$this->getPostValue('item', '')
+        ));
+    }
+
+    public function actionVoteOpen(): RedirectResponse
+    {
+        return $this->perform('index', 'Głosowanie jest otwarte.', fn () => Votings::open(
+            Votings::find($this->consultation, $this->votingId()),
+            (bool)$this->getPostValue('despiteOldPresence', false)
+        ));
+    }
+
+    public function actionVoteClose(): RedirectResponse
+    {
+        return $this->perform('index', 'Głosowanie jest zakończone.', function (): void {
+            $voting = Votings::find($this->consultation, $this->votingId());
+            if (isset(Votings::meta($voting)['circulation'])) {
+                throw new FormError('Głosowanie obiegowe zamyka się samo w wyznaczonym terminie.');
+            }
+            if (Votings::openPresenceCheck($this->consultation)?->id === $voting->id) {
+                Votings::closePresence($this->consultation);
+            } else {
+                Votings::close($voting);
+            }
+        });
+    }
+
+    public function actionVoteDelete(): RedirectResponse
+    {
+        return $this->perform('index', 'Usunięto głosowanie.', fn () => Votings::delete(Votings::find($this->consultation, $this->votingId())));
+    }
+
+    private function docx(string $filename, callable $callback): ResponseInterface
+    {
+        try {
+            $content = $callback();
+        } catch (FormError $e) {
+            return new HtmlErrorResponse(404, $e->getMessage());
+        }
+        $response = $this->getHttpResponse();
+        $response->format = Response::FORMAT_RAW;
+        $response->headers->set('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        $response->headers->set('Content-Disposition', 'attachment; filename="' . $filename . '"');
+        $response->headers->set('Cache-Control', 'private, no-store');
+        return new HtmlResponse($content);
+    }
+
+    public function actionProtocol(int $votingId): ResponseInterface
+    {
+        return $this->docx('Protokol glosowania ' . $votingId . '.docx', fn (): string => Protocol::forVoting(Votings::find($this->consultation, $votingId), User::getCurrentUser()));
+    }
+
+    public function actionSummary(): ResponseInterface
+    {
+        return $this->docx('Projekt protokolu.docx', fn (): string => Protocol::summary($this->consultation, User::getCurrentUser()));
+    }
+
+    public function actionCirculations(): ResponseInterface
+    {
+        if (!Groups::isPrepared($this->consultation)) {
+            return new RedirectResponse(UrlHelper::createUrl('/prom/panel/index'));
+        }
+        return new HtmlResponse($this->render('@app/plugins/prom/views/circulations'));
+    }
+
+    public function actionCirculationCreate(): RedirectResponse
+    {
+        return $this->perform('circulations', 'Rozpoczęto głosowanie obiegowe. Powiadomienia zostały wysłane.', fn () => Circulation::create(
+            $this->consultation,
+            (int)$this->getPostValue('motionId', 0),
+            (string)$this->getPostValue('amendUntil', ''),
+            (string)$this->getPostValue('amendVoteUntil', ''),
+            (string)$this->getPostValue('textUntil', ''),
+            (string)$this->getPostValue('finalUntil', ''),
+            time()
+        ));
+    }
+
+    public function actionCirculationFinal(): RedirectResponse
+    {
+        return $this->perform('circulations', 'Rozpoczęto głosowanie nad stanowiskiem.', fn () => Circulation::startFinal(
+            $this->consultation,
+            (int)$this->getPostValue('number', -1),
+            (int)$this->getPostValue('finalMotionId', 0),
+            time()
+        ));
+    }
+
+    public function actionCirculationCancel(): RedirectResponse
+    {
+        return $this->perform('circulations', 'Przerwano głosowanie obiegowe.', fn () => Circulation::cancel($this->consultation, (int)$this->getPostValue('number', -1)));
+    }
+}
