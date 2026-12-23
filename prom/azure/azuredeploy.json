@@ -1,0 +1,165 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Platforma Zjazdów PROM: baza MySQL 8.4 i aplikacja. Szablon nie zawiera haseł, wpisuje się je w formularzu Azure."
+  },
+  "parameters": {
+    "adminEmail": {
+      "type": "string",
+      "defaultValue": "biuro@prom.info.pl",
+      "metadata": { "description": "Adres e-mail, którym administrator będzie się logować na platformie." }
+    },
+    "adminPassword": {
+      "type": "securestring",
+      "minLength": 12,
+      "metadata": { "description": "Hasło startowe administratora platformy, co najmniej 12 znaków. Przy pierwszym logowaniu platforma poprosi o nowe." }
+    },
+    "mailPassword": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": { "description": "Hasło do aplikacji (16 znaków) skrzynki, z której wychodzą e-maile. Puste pole wyłącza wysyłkę." }
+    },
+    "mailAddress": {
+      "type": "string",
+      "defaultValue": "biuro@prom.info.pl",
+      "metadata": { "description": "Skrzynka Google, z której platforma wysyła zaproszenia i przypomnienia." }
+    },
+    "appName": {
+      "type": "string",
+      "defaultValue": "zjazd-prom-test",
+      "minLength": 3,
+      "maxLength": 40,
+      "metadata": { "description": "Początek adresu strony: <nazwa>.azurewebsites.net. Zmień, jeśli Azure napisze, że nazwa jest zajęta." }
+    },
+    "siteTitle": {
+      "type": "string",
+      "defaultValue": "Zjazd PROM (wersja testowa)",
+      "metadata": { "description": "Tytuł strony. Można go później zmienić na platformie." }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "polandcentral",
+      "allowedValues": ["polandcentral", "germanywestcentral", "westeurope", "northeurope", "swedencentral"],
+      "metadata": { "description": "Miejsce przechowywania danych. Zostaw polandcentral, chyba że Azure odmówi utworzenia tam bazy." }
+    },
+    "dbPassword": {
+      "type": "securestring",
+      "defaultValue": "[concat('Pr0m-', newGuid())]",
+      "metadata": { "description": "Hasło bazy. Zostaw bez zmian: Azure wylosuje je i sam przekaże aplikacji." }
+    },
+    "randomSeed": {
+      "type": "securestring",
+      "defaultValue": "[concat(newGuid(), newGuid())]",
+      "metadata": { "description": "Losowy ciąg zabezpieczający. Zostaw bez zmian." }
+    }
+  },
+  "variables": {
+    "dbServer": "[concat('prom-zjazd-db-', uniqueString(resourceGroup().id))]",
+    "dbName": "zjazd",
+    "dbUser": "promzjazd",
+    "plan": "[concat(parameters('appName'), '-plan')]",
+    "domain": "[concat(parameters('appName'), '.azurewebsites.net')]",
+    "mailOn": "[not(empty(parameters('mailPassword')))]",
+    "mailerDsn": "[concat('smtp://', uriComponent(parameters('mailAddress')), ':', uriComponent(replace(parameters('mailPassword'), ' ', '')), '@smtp.gmail.com:587')]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.DBforMySQL/flexibleServers",
+      "apiVersion": "2025-12-01-preview",
+      "name": "[variables('dbServer')]",
+      "location": "[parameters('location')]",
+      "sku": { "name": "Standard_B1ms", "tier": "Burstable" },
+      "properties": {
+        "createMode": "Default",
+        "version": "8.4",
+        "administratorLogin": "[variables('dbUser')]",
+        "administratorLoginPassword": "[parameters('dbPassword')]",
+        "storage": { "storageSizeGB": 20, "iops": 360, "autoGrow": "Enabled", "autoIoScaling": "Disabled" },
+        "backup": { "backupRetentionDays": 14, "geoRedundantBackup": "Disabled" },
+        "highAvailability": { "mode": "Disabled" },
+        "network": { "publicNetworkAccess": "Enabled" }
+      }
+    },
+    {
+      "type": "Microsoft.DBforMySQL/flexibleServers/databases",
+      "apiVersion": "2024-12-30",
+      "name": "[concat(variables('dbServer'), '/', variables('dbName'))]",
+      "dependsOn": ["[resourceId('Microsoft.DBforMySQL/flexibleServers', variables('dbServer'))]"],
+      "properties": { "charset": "utf8mb4", "collation": "utf8mb4_unicode_ci" }
+    },
+    {
+      "type": "Microsoft.DBforMySQL/flexibleServers/firewallRules",
+      "apiVersion": "2024-12-30",
+      "name": "[concat(variables('dbServer'), '/TylkoUslugiAzure')]",
+      "dependsOn": ["[resourceId('Microsoft.DBforMySQL/flexibleServers/databases', variables('dbServer'), variables('dbName'))]"],
+      "properties": { "startIpAddress": "0.0.0.0", "endIpAddress": "0.0.0.0" }
+    },
+    {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2023-12-01",
+      "name": "[variables('plan')]",
+      "location": "[parameters('location')]",
+      "kind": "linux",
+      "sku": { "name": "B1", "tier": "Basic", "capacity": 1 },
+      "properties": { "reserved": true }
+    },
+    {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2023-12-01",
+      "name": "[parameters('appName')]",
+      "location": "[parameters('location')]",
+      "kind": "app,linux,container",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]",
+        "[resourceId('Microsoft.DBforMySQL/flexibleServers/firewallRules', variables('dbServer'), 'TylkoUslugiAzure')]"
+      ],
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]",
+        "httpsOnly": true,
+        "clientAffinityEnabled": false,
+        "siteConfig": {
+          "linuxFxVersion": "DOCKER|ghcr.io/biuroprom/prom-zjazd:test",
+          "alwaysOn": true,
+          "ftpsState": "Disabled",
+          "minTlsVersion": "1.2",
+          "http20Enabled": true,
+          "appSettings": [
+            { "name": "WEBSITES_PORT", "value": "80" },
+            { "name": "WEBSITES_ENABLE_APP_SERVICE_STORAGE", "value": "false" },
+            { "name": "WEBSITES_CONTAINER_START_TIME_LIMIT", "value": "900" },
+            { "name": "DB_HOST", "value": "[reference(resourceId('Microsoft.DBforMySQL/flexibleServers', variables('dbServer')), '2025-12-01-preview').fullyQualifiedDomainName]" },
+            { "name": "DB_NAME", "value": "[variables('dbName')]" },
+            { "name": "DB_USER", "value": "[variables('dbUser')]" },
+            { "name": "DB_PASSWORD", "value": "[parameters('dbPassword')]" },
+            { "name": "DB_SSL_CA", "value": "/etc/ssl/certs/ca-certificates.crt" },
+            { "name": "APP_DOMAIN", "value": "[variables('domain')]" },
+            { "name": "APP_PROTOCOL", "value": "https" },
+            { "name": "TRUSTED_PROXIES", "value": "169.254.0.0/16" },
+            { "name": "RANDOM_SEED", "value": "[parameters('randomSeed')]" },
+            { "name": "MULTISITE_MODE", "value": "false" },
+            { "name": "PLUGINS", "value": "prom" },
+            { "name": "BASE_LANGUAGE", "value": "pl" },
+            { "name": "TIMEZONE", "value": "Europe/Warsaw" },
+            { "name": "AUTO_INIT", "value": "true" },
+            { "name": "SITE_SUBDOMAIN", "value": "std" },
+            { "name": "SITE_TITLE", "value": "[parameters('siteTitle')]" },
+            { "name": "SITE_CONTACT", "value": "Polska Rada Organizacji Młodzieżowych, kontakt@prom.info.pl" },
+            { "name": "SITE_ORGANIZATION", "value": "Polska Rada Organizacji Młodzieżowych" },
+            { "name": "SITE_LANGUAGE", "value": "pl" },
+            { "name": "SITE_FUNCTIONALITY", "value": "1,4,5,6,7,8" },
+            { "name": "SITE_ADMIN_EMAIL", "value": "[parameters('adminEmail')]" },
+            { "name": "SITE_ADMIN_PASSWORD", "value": "[parameters('adminPassword')]" },
+            { "name": "SITE_FORCE_PASSWORD_CHANGE", "value": "true" },
+            { "name": "MAIL_FROM_EMAIL", "value": "[parameters('mailAddress')]" },
+            { "name": "MAIL_FROM_NAME", "value": "PROM" },
+            { "name": "[if(variables('mailOn'), 'MAILER_DSN', 'MAILER_DISABLED')]", "value": "[if(variables('mailOn'), variables('mailerDsn'), 'true')]" }
+          ]
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "adresPlatformy": { "type": "string", "value": "[concat('https://', variables('domain'))]" }
+  }
+}
