@@ -1,0 +1,296 @@
+diff --git a/components/Tools.php b/components/Tools.php
+index 84b3c6bb3..c2d3a3b4f 100644
+--- a/components/Tools.php
++++ b/components/Tools.php
+@@ -89,7 +89,7 @@ class Tools
+         }
+ 
+         return match (self::getCurrentDateLocale()) {
+-            'de', 'me' => ConsultationSettings::DATE_FORMAT_DMY_DOT,
++            'de', 'me', 'pl' => ConsultationSettings::DATE_FORMAT_DMY_DOT,
+             'fr', 'ca', 'es' => ConsultationSettings::DATE_FORMAT_DMY_SLASH,
+             'nl' => ConsultationSettings::DATE_FORMAT_DMY_DASH,
+             'sv' => ConsultationSettings::DATE_FORMAT_YMD_DASH,
+@@ -103,7 +103,7 @@ class Tools
+             $locale = Tools::getCurrentDateLocale();
+         }
+ 
+-        if ($locale === 'de' || $locale === 'me') {
++        if ($locale === 'de' || $locale === 'me' || $locale === 'pl') {
+             $pattern = '/^(?<day>\\d{1,2})\.(?<month>\\d{1,2})\.(?<year>\\d{4}) ' .
+                        '(?<hour>\\d{1,2})\:(?<minute>\\d{1,2})$/';
+             if (preg_match($pattern, $time, $matches) && $matches['year'] > 1970) {
+@@ -207,7 +207,7 @@ class Tools
+             return '';
+         }
+ 
+-        if ($locale === 'de' || $locale === 'me') {
++        if ($locale === 'de' || $locale === 'me' || $locale === 'pl') {
+             return $matches['day'] . '.' . $matches['month'] . '.' . $matches['year'];
+         } elseif ($locale === 'fr' || $locale === 'ca' || $locale === 'es') {
+             return $matches['day'] . '/' . $matches['month'] . '/' . $matches['year'];
+@@ -231,7 +231,7 @@ class Tools
+             $locale = Tools::getCurrentDateLocale();
+         }
+ 
+-        if ($locale === 'de' || $locale === 'me') {
++        if ($locale === 'de' || $locale === 'me' || $locale === 'pl') {
+             $pattern = '/^(?<day>\\d{1,2})\.(?<month>\\d{1,2})\.(?<year>\\d{4})$/';
+             if (preg_match($pattern, $date, $matches)) {
+                 return sprintf('%1$04d-%2$02d-%3$02d', $matches['year'], $matches['month'], $matches['day']);
+@@ -278,7 +278,7 @@ class Tools
+             return '';
+         }
+ 
+-        if ($locale === 'de' || $locale === 'me') {
++        if ($locale === 'de' || $locale === 'me' || $locale === 'pl') {
+             $date = $matches['day'] . '.' . $matches['month'] . '.' . $matches['year'] . ' ';
+             $date .= $matches['hour'] . ':' . $matches['minute'];
+ 
+@@ -318,7 +318,7 @@ class Tools
+         }
+ 
+         return match ($locale) {
+-            'de', 'me' => $time->format('d.m.Y H:i'),
++            'de', 'me', 'pl' => $time->format('d.m.Y H:i'),
+             'fr', 'ca', 'es' => $time->format('d/m/Y H:i'),
+             'en' => $time->format('m/d/Y H:i'),
+             'nl' => $time->format('d-m-Y H:i'),
+diff --git a/components/yii/MessageSource.php b/components/yii/MessageSource.php
+index ff36e1ba8..b6bf61619 100644
+--- a/components/yii/MessageSource.php
++++ b/components/yii/MessageSource.php
+@@ -143,6 +143,11 @@ class MessageSource extends \yii\i18n\MessageSource
+                 'sv' => 'Svenska',
+             ], $localMessages);
+         }
++        if ($language === 'pl') {
++            return array_merge([
++                'pl' => 'Polski',
++            ], $localMessages);
++        }
+         return [];
+     }
+ 
+@@ -157,6 +162,7 @@ class MessageSource extends \yii\i18n\MessageSource
+             'me' => 'Montenegrin',
+             'es' => 'Español',
+             'sv' => 'Svenska',
++            'pl' => 'Polski',
+         ];
+     }
+ 
+@@ -222,6 +228,11 @@ class MessageSource extends \yii\i18n\MessageSource
+             }
+         }
+ 
++        // PROM: the Polish translation is part of the plugin
++        if ($language === 'pl' && str_starts_with($messageFile, (string)\Yii::getAlias($this->basePath))) {
++            $messageFile = \Yii::getAlias('@app/plugins/prom/messages/pl/');
++        }
++
+         $messageFile .= str_replace('\\', '/', $category) . '.php';
+ 
+         return $messageFile;
+diff --git a/models/forms/LoginUsernamePasswordForm.php b/models/forms/LoginUsernamePasswordForm.php
+index d73cd6257..1e3c192fb 100644
+--- a/models/forms/LoginUsernamePasswordForm.php
++++ b/models/forms/LoginUsernamePasswordForm.php
+@@ -126,6 +126,10 @@ class LoginUsernamePasswordForm extends Model
+ 
+     public function supportsCreatingAccounts(): bool
+     {
++        // PROM: accounts are created by the administration only
++        if (in_array('prom', AntragsgruenApp::getActivePluginIds(), true)) {
++            return false;
++        }
+         if (!AntragsgruenApp::getInstance()->allowRegistration) {
+             return false;
+         }
+diff --git a/models/settings/EnvironmentConfigLoader.php b/models/settings/EnvironmentConfigLoader.php
+index 55d85628c..148d8f3cc 100644
+--- a/models/settings/EnvironmentConfigLoader.php
++++ b/models/settings/EnvironmentConfigLoader.php
+@@ -61,6 +61,12 @@ class EnvironmentConfigLoader
+             $config['attributes'] = [\PDO::MYSQL_ATTR_SSL_CA => $sslCa];
+         }
+ 
++        // NOW() in the database has to agree with date() in PHP, or submission times are off by an hour or two
++        $offset = (new \DateTime('now', new \DateTimeZone(self::getEnv('TIMEZONE', 'Europe/Warsaw'))))->format('P');
++        $config['on afterOpen'] = static function (\yii\base\Event $event) use ($offset): void {
++            $event->sender->createCommand('SET time_zone = :offset', [':offset' => $offset])->execute();
++        };
++
+         return $config;
+     }
+ 
+diff --git a/models/settings/Layout.php b/models/settings/Layout.php
+index 12ce5fcb0..5d7fc520d 100644
+--- a/models/settings/Layout.php
++++ b/models/settings/Layout.php
+@@ -367,13 +367,13 @@ class Layout
+ 
+     public function formatTitle(string $title): string
+     {
+-        if (stripos($title, 'Antragsgrün') === false) {
++        if (stripos($title, 'PROM') === false) {
+             if ($title === '') {
+-                $title = 'Antragsgrün';
++                $title = 'PROM';
+             } elseif ($title[strlen($title) - 1] === ')') {
+-                $title = substr($title, 0, strlen($title) - 1) . ', Antragsgrün)';
++                $title = substr($title, 0, strlen($title) - 1) . ', PROM)';
+             } else {
+-                $title .= ' (Antragsgrün)';
++                $title .= ' (PROM)';
+             }
+         }
+         return $title;
+diff --git a/views/consultation/sidebar.php b/views/consultation/sidebar.php
+index 8d20dd2b3..f35fcfbfa 100644
+--- a/views/consultation/sidebar.php
++++ b/views/consultation/sidebar.php
+@@ -235,7 +235,7 @@ if ($hasPDF) {
+         $menusSmall = [];
+ 
+         $opts = ['class' => 'motionPdfCompilation'];
+-        $html = '<section class="sidebar-box sidebar-box-pdfs" aria-labelledby="sidebarPdfsTitle"><ul class="nav nav-list"><li class="nav-header" id="sidebarPdfsTitle">PDFs</li>';
++        $html = '<section class="sidebar-box sidebar-box-pdfs" aria-labelledby="sidebarPdfsTitle"><ul class="nav nav-list"><li class="nav-header" id="sidebarPdfsTitle">Pliki PDF</li>';
+ 
+         $hasResolutions = false;
+         foreach ($consultation->motions as $motion) {
+@@ -310,7 +310,7 @@ if ($hasPDF) {
+     });
+ 
+     $layout->menusHtml = array_merge($layout->menusHtml, $menusStd);
+-    $layout->menusHtmlSmall[] = '<section><h2>PDFs</h2><ul>' . implode('', $menusSmall) . '</ul></section>';
++    $layout->menusHtmlSmall[] = '<section><h2>Pliki PDF</h2><ul>' . implode('', $menusSmall) . '</ul></section>';
+ }
+ 
+ $layout->menusHtmlSmall[] = \app\models\layoutHooks\Layout::getSearchFormSmall();
+diff --git a/web/css/_voting.scss b/web/css/_voting.scss
+index 4c922a3b8..fe83447a7 100644
+--- a/web/css/_voting.scss
++++ b/web/css/_voting.scss
+@@ -95,6 +95,13 @@
+     }
+   }
+ 
++  // PROM: the results go below the title if there is not enough room next to it
++  li:has(.votesDetailed) {
++    @media screen and (max-width: 479px) {
++      flex-wrap: wrap;
++    }
++  }
++
+   // PROM: a row per chamber needs more room than the single row of totals
+   li:has(.organizationCounts) {
+     flex-wrap: wrap;
+@@ -117,6 +124,19 @@
+       table-layout: fixed;
+     }
+ 
++    // PROM: the Polish column titles are longer
++    @media screen and (max-width: 479px) {
++      flex-basis: 100% !important;
++
++      table {
++        table-layout: auto;
++      }
++      th {
++        padding: 0 3px;
++        font-size: 12px;
++      }
++    }
++
+     thead th {
+       text-align: center;
+     }
+diff --git a/web/css/layout-classic.scss b/web/css/layout-classic.scss
+index 5dedb7404..a47777d79 100644
+--- a/web/css/layout-classic.scss
++++ b/web/css/layout-classic.scss
+@@ -2,6 +2,9 @@
+ 
+ @import "variables";
+ 
++// PROM: colours of the brand book (#00B400, black, white) and of prom.info.pl; the font comes with the plugin
++$colorGreenLight: #00b400;
++
+ $OpenSansPath: "../fonts/OpenSans/fonts";
+ @import "../fonts/OpenSans/open-sans.scss";
+ $veraSansPath: "../fonts/BitstreamVeraSansMono";
+@@ -12,28 +15,28 @@ $mainContentWidth: $container-md - $sidebarWidth !default;
+ $content-max-width: $mainContentWidth - 2px !default;
+ $grid-float-breakpoint: $screen-md-min !default;
+ 
+-$colorLinksLight: #4a6800;
+-$colorLinks: #3d5e00;
++$colorLinksLight: #1b6b1b;
++$colorLinks: #145214;
+ $colorLinksFooter: darken($colorLinks, 5%);
+ $linkTextDecoration: none;
+ $colorDelLink: #FF7777;
+-$colorMagenta: rgb(212, 0, 116);
++$colorMagenta: #145214;
+ $brand-primary: $colorMagenta;
+-$text-color: rgb(72, 70, 73);
+-$btn-success-bg: #2c882c;
++$text-color: #1a1a1a;
++$btn-success-bg: #145214;
+ $label-success-bg: $btn-success-bg;
+ 
+ $table-border-color: $colorGreenLight;
+-$headingFont: "Open Sans", sans-serif;
+-$headingPrimaryText: rgb(255, 255, 255);
+-$headingPrimaryBackground: rgb(40, 95, 25);
+-$headingSecondaryText: #444;
+-$headingSecondaryBackground: rgb(182, 209, 8);
++$headingFont: Overpass, "Open Sans", sans-serif;
++$headingPrimaryText: #000;
++$headingPrimaryBackground: #00b400;
++$headingSecondaryText: #000;
++$headingSecondaryBackground: #c5e8c6;
+ $headingTertiaryText: black;
+ $headingTertiaryBackground: rgb(27, 74, 251);
+ 
+-$menuFont: "Open Sans", sans-serif;
+-$menuLink: #3d5e00;
++$menuFont: Overpass, "Open Sans", sans-serif;
++$menuLink: #145214;
+ $menuActive: rgb(80, 80, 80);
+ 
+ // WCAG 2.1 AA contrast fixes: override Bootstrap 3 defaults that fall below 4.5:1
+@@ -45,14 +48,14 @@ $breadcrumb-color: #595959;                // breadcrumb links, was #ccc (1.61:1
+ $breadcrumb-active-color: #595959;         // active breadcrumb item, was #ccc
+ 
+ $sidebarBackground: $colorMagenta;
+-$sidebarActionFont: "Open Sans", sans-serif;
++$sidebarActionFont: Overpass, "Open Sans", sans-serif;
+ 
+ $bookmarkAmendmentBackground: $colorGreenLight;
+ $bookmarkCommentColor: $colorMagenta;
+ 
+-$bodyFont: "Segoe UI", Frutiger, "Frutiger Linotype", "Dejavu sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+-$deadlineCircleFont: "Open Sans", sans-serif;
+-$buttonFont: "Open Sans", sans-serif;
++$bodyFont: Overpass, "Segoe UI", Frutiger, "Frutiger Linotype", "Dejavu sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
++$deadlineCircleFont: Overpass, "Open Sans", sans-serif;
++$buttonFont: Overpass, "Open Sans", sans-serif;
+ $motionFixedFont: 'VeraMono', Consolas, Courier, sans-serif;
+ $motionFixedFontColor: #222;
+ $motionFixedWidth: 740px;
+@@ -82,11 +85,11 @@ $createMotionBtnColor: $colorMagenta;
+ @import "user_pages";
+ 
+ html {
+-  background: url("../img/wallpaper.jpg") repeat scroll 0 0 transparent;
++  background: #f3f3f3;
+ }
+ 
+ body {
+-  background: url("../img/backgroundGradient.png") repeat-x scroll 0 0 transparent;
++  background: #f3f3f3;
+ }
+ 
+ .logoImg {

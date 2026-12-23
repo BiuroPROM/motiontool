@@ -29,6 +29,13 @@ Wszystko, co dotyczy głosowań, robi się w **Panelu PROM** (link w menu). Stro
 
 Głosowanie obiegowe ma cztery terminy: poprawki, głosowanie nad poprawkami, tekst końcowy, głosowanie nad stanowiskiem. Raz na minutę polecenie `yii prom/tick` sprawdza terminy, przełącza etapy i wysyła e-maile. Uruchamia je sam kontener, dlatego w Azure trzeba włączyć „Always On”.
 
+## Język i wygląd
+
+- Polskie tłumaczenie: `plugins/prom/messages/pl`. Pojedyncze teksty można zmienić na platformie: Ustawienia → Edytuj teksty.
+- Logo, ikona i font Overpass z księgi znaku PROM: `plugins/prom/assets`. Kolory: poprawka 0002.
+- Zieleń #00B400 jest za jasna na biały tekst i na linki, dlatego przyciski i linki są ciemnozielone (#145214), tak jak na prom.info.pl.
+- Nowa strona musi mieć `BASE_LANGUAGE=pl`.
+
 ## Zasady liczenia (decyzje Zarządu z 23 grudnia 2026)
 
 - Kworum liczy się z obecności potwierdzonej w sprawdzeniu obecności.

@@ -21,6 +21,11 @@ class Module extends ModuleBase
         return [new LayoutHooks($layoutSettings, $consultation)];
     }
 
+    public static function getActiveAssetBundles(\yii\web\Controller $controller): array
+    {
+        return [Assets::class];
+    }
+
     public static function getAllUrlRoutes(array $urls, string $dom, string $dommotion, string $dommotionOld, string $domamend, string $domamendOld): array
     {
         $own = [$dom . '<consultationPath:[\w_-]+>/prom' => '/prom/panel/index'];

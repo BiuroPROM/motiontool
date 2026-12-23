@@ -12,6 +12,23 @@ use yii\helpers\Html;
 
 class LayoutHooks extends Hooks
 {
+    /** A logo uploaded in the settings takes precedence */
+    public function logoRow(string $before): string
+    {
+        $logo = '<img src="' . Html::encode(Assets::url('logo-prom.svg')) . '" alt="" width="220" height="80">';
+        return str_replace('<span class="logoImg"></span>', $logo, $before);
+    }
+
+    public function footerLine(string $before): string
+    {
+        return str_replace('</a>, Version ', '</a>, wersja ', $before);
+    }
+
+    public function favicons(string $before): string
+    {
+        return '<link rel="icon" type="image/svg+xml" href="' . Html::encode(Assets::url('ikona-prom.svg')) . '"><meta name="theme-color" content="#ffffff">';
+    }
+
     public function getStdNavbarHeader(string $before): string
     {
         if (!$this->consultation || !User::havePrivilege($this->consultation, Privileges::PRIVILEGE_VOTINGS, null)) {
