@@ -47,13 +47,14 @@ $button = function (string $action, string $label, string $class, array $fields 
         <p><strong>Trwa sprawdzanie obecności.</strong> Delegaci potwierdzają ją na stronie głównej. Liczby odświeżają się co 5 sekund.</p>
         <?= $button('presence-close', 'Zakończ i ustal listę obecnych', 'btn-primary') ?>
         <script>window.setTimeout(function () { window.location.reload(); }, 5000);</script>
-    <?php } else { ?>
+    <?php } elseif (!$closed) { ?>
         <p><?= $settings->promPresenceAt ? 'Ostatnie sprawdzenie: ' . Circulation::format($settings->promPresenceAt) . '.' : 'Obecność nie jest teraz potwierdzona.' ?></p>
         <?= $button('presence-start', 'Sprawdź obecność', 'btn-primary') ?>
         <?= $button('break', 'Ogłoś przerwę', 'btn-default', [], 'Ogłosić przerwę? Lista obecnych zostanie wyczyszczona, a po przerwie trzeba będzie sprawdzić obecność.') ?>
     <?php } ?>
 </section>
 
+<?php if (!$closed) { ?>
 <section aria-labelledby="promNew">
     <h2 id="promNew" class="h3">Nowe głosowanie</h2>
     <?= Html::beginForm(UrlHelper::createUrl('/prom/panel/vote-create'), 'post', ['id' => 'promVoteCreate']) ?>
@@ -99,6 +100,7 @@ $button = function (string $action, string $label, string $class, array $fields 
         });
     </script>
 </section>
+<?php } ?>
 
 <section aria-labelledby="promList">
     <h2 id="promList" class="h3">Głosowania</h2>
@@ -149,7 +151,9 @@ $button = function (string $action, string $label, string $class, array $fields 
                         ?></td>
                     <td><?php
                         $id = ['votingId' => $voting->id];
-                        if ($voting->votingStatus === VotingBlock::STATUS_PREPARING) {
+                        if ($closed && !$voting->isClosed()) {
+                            echo '–';
+                        } elseif ($voting->votingStatus === VotingBlock::STATUS_PREPARING) {
                             $problem = Votings::openingProblem($voting);
                             if ($problem) {
                                 echo '<small class="bad">' . Html::encode($problem) . '</small><br>';
@@ -175,7 +179,7 @@ $button = function (string $action, string $label, string $class, array $fields 
     <?php } ?>
 </section>
 
-<?php if ($isAdmin) { ?>
+<?php if ($isAdmin && !$closed) { ?>
 <section aria-labelledby="promOptions">
     <h2 id="promOptions" class="h3">Ustawienia</h2>
     <?= Html::beginForm(UrlHelper::createUrl('/prom/panel/options'), 'post', ['id' => 'promOptionsForm']) ?>

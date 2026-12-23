@@ -11,7 +11,7 @@ class Assets extends AssetBundle
 {
     public $sourcePath = '@app/plugins/prom/assets/';
 
-    public $css = ['overpass.css'];
+    public $css = ['overpass.css', 'przestrzenie.css'];
 
     public static function url(string $file): string
     {

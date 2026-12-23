@@ -1,7 +1,7 @@
 <?php
 
 use app\components\UrlHelper;
-use app\plugins\prom\{Groups, Settings};
+use app\plugins\prom\{Groups, Settings, Spaces};
 use yii\helpers\Html;
 
 /** @var \yii\web\View $this */
@@ -20,6 +20,11 @@ $tabs = ['index' => $settings->promMode === Settings::MODE_RADA ? 'Posiedzenie' 
 if ($settings->promMode === Settings::MODE_RADA) {
     $tabs['circulations'] = 'Głosowania obiegowe';
 }
+if (Spaces::mayManage($consultation)) {
+    $tabs['documents'] = 'Dokumenty';
+    $tabs['spaces'] = 'Rada i Zjazdy';
+}
+$closed = Spaces::state($consultation) === Spaces::CLOSED;
 ?>
 <style>
     .promPanel { overflow-wrap: anywhere; }
@@ -32,6 +37,9 @@ if ($settings->promMode === Settings::MODE_RADA) {
     .promPanel table.table td, .promPanel table.table th { vertical-align: middle; }
     .promPanel .ok { color: #2b7a2b; } .promPanel .bad { color: #b3261e; }
     .promPanel section { margin-top: 28px; }
+    .promPanel .promDates { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .promPanel summary { display: list-item; cursor: pointer; color: #145214; margin: 8px 0; }
+    .promPanel .promDates .form-group { margin: 0; } .promPanel .promDates .wide { flex: 1 1 240px; }
 </style>
 <h1>Panel PROM: <?= Html::encode($consultation->title) ?></h1>
 <div class="content promPanel">
@@ -41,3 +49,6 @@ if ($settings->promMode === Settings::MODE_RADA) {
         <li class="<?= $id === $active ? 'active' : '' ?>"><?= Html::a($name, UrlHelper::createUrl('/prom/panel/' . $id)) ?></li>
     <?php } ?>
 </ul>
+<?php if ($closed) { ?>
+    <div class="alert alert-info">Ten Zjazd jest zamknięty: można go czytać i pobierać protokoły, ale niczego już się tu nie zgłasza ani nie głosuje.</div>
+<?php } ?>

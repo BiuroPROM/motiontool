@@ -8,13 +8,12 @@ $controller = $this->context;
 $controller->layoutParams->addBreadcrumb('Panel PROM');
 $this->title = 'Panel PROM';
 ?>
-<h1>Panel PROM: przygotowanie przestrzeni</h1>
+<h1>Panel PROM: pierwszy krok</h1>
 <div class="content">
     <?= $controller->showErrors() ?>
-    <p>Powstaną grupy uczestników i ich uprawnienia. Nikt nie dostanie jeszcze prawa głosu, także gdy ta przestrzeń jest kopią poprzedniego Zjazdu.</p>
+    <p>Tu powstanie stała przestrzeń Rady Reprezentantów: grupy uczestników i ich uprawnienia. Nikt nie dostanie jeszcze prawa głosu.</p>
+    <p>Zjazdy dodasz potem w zakładce „Rada i Zjazdy”. Każdy ma własną przestrzeń, która otwiera się dwa miesiące przed terminem.</p>
     <?= Html::beginForm(UrlHelper::createUrl('/prom/panel/prepare'), 'post', ['id' => 'promPrepare']) ?>
-    <div class="radio"><label><input type="radio" name="mode" value="zjazd" required> <strong>Zjazd Członków</strong> – uchwały w Izbach, sprawy proceduralne i wnioski formalne</label></div>
-    <div class="radio"><label><input type="radio" name="mode" value="rada" required> <strong>Rada Reprezentantów</strong> – stanowiska i głosowania obiegowe</label></div>
-    <button type="submit" class="btn btn-primary">Przygotuj przestrzeń</button>
+    <button type="submit" class="btn btn-primary">Przygotuj Radę Reprezentantów</button>
     <?= Html::endForm() ?>
 </div>

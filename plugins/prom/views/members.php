@@ -12,6 +12,9 @@ $rights = Groups::ids($consultation, Groups::VOTE);
 $present = Groups::ids($consultation, Groups::PRESENT);
 ?>
 <p>Prawo głosu zatwierdzasz osobno dla tej przestrzeni. Dotyczy tylko delegatów członków zwyczajnych, po jednej osobie z organizacji. Liczba osób z prawem głosu jest podstawą kworum.</p>
+<?php if ($settings->promMode === \app\plugins\prom\Settings::MODE_ZJAZD) { ?>
+<p>Lista osób pochodzi z Rady Reprezentantów z dnia założenia tego Zjazdu. Kto doszedł później, tego dodaj tutaj.</p>
+<?php } ?>
 <p>Zastępca Delegata: odbierz prawo głosu Delegatowi i zatwierdź je zastępcy.</p>
 <p><?= Html::a('Dodaj konta uczestników', UrlHelper::createUrl('/admin/users/index')) ?> (także z pliku CSV)</p>
 <?= Html::beginForm(UrlHelper::createUrl('/prom/panel/members'), 'post', ['id' => 'promMembers']) ?>
@@ -40,7 +43,7 @@ $present = Groups::ids($consultation, Groups::PRESENT);
 </table>
 </div>
 <p class="help-block">Obecność zwykle ustala sprawdzenie obecności. Tu możesz ją poprawić, np. gdy ktoś nie ma telefonu albo wyszedł z sali. Zmiana trafi do protokołu.</p>
-<button type="submit" class="btn btn-primary">Zapisz</button>
+<button type="submit" class="btn btn-primary" <?= $closed ? 'disabled' : '' ?>>Zapisz</button>
 <?= Html::endForm() ?>
 <script>
     (function () {

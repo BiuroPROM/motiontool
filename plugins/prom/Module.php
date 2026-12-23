@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace app\plugins\prom;
 
-use app\models\db\{Consultation, IVotingItem, VotingBlock};
+use app\components\UrlHelper;
+use app\controllers\ConsultationController;
+use app\models\db\{Consultation, IVotingItem, User, VotingBlock};
+use app\models\http\{RedirectResponse, ResponseInterface};
 use app\models\settings\{Layout, VotingData};
 use app\models\votings\AnswerTemplates;
 use app\plugins\ModuleBase;
@@ -30,10 +33,40 @@ class Module extends ModuleBase
     {
         $own = [$dom . '<consultationPath:[\w_-]+>/prom' => '/prom/panel/index'];
         foreach (['members', 'prepare', 'presence-start', 'presence-close', 'break', 'options', 'vote-create', 'vote-open', 'vote-close', 'vote-delete',
-                     'protocol', 'summary', 'circulations', 'circulation-create', 'circulation-final', 'circulation-cancel'] as $action) {
+                     'protocol', 'summary', 'circulations', 'circulation-create', 'circulation-final', 'circulation-cancel',
+                     'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'documents', 'documents-delete', 'documents-restore'] as $action) {
             $own[$dom . '<consultationPath:[\w_-]+>/prom/' . $action] = '/prom/panel/' . $action;
         }
         return $own + parent::getAllUrlRoutes($urls, $dom, $dommotion, $dommotionOld, $domamend, $domamendOld);
+    }
+
+    /** The start page is the Rada. Whoever only takes part in a Zjazd gets there right away */
+    private static function otherHome(): ?Consultation
+    {
+        $current = Consultation::getCurrent();
+        $user = User::getCurrentUser();
+        if (!$current || !$user || Spaces::mayManage($current) || count($user->getUserGroupsForConsultation($current)) > 0) {
+            return null;
+        }
+        $visible = Spaces::visible($current->site);
+        $open = array_filter($visible, fn (Consultation $space): bool => Spaces::state($space) === Spaces::OPEN);
+        return array_values($open)[0] ?? $visible[0] ?? null;
+    }
+
+    public static function canAccessConsultationAsUnprivilegedUser(?User $user, Consultation $consultation, ?string $controllerClass, ?string $actionId): ?bool
+    {
+        return $controllerClass === ConsultationController::class && $actionId === 'home' && self::otherHome() ? true : null;
+    }
+
+    public static function hasSiteHomePage(): bool
+    {
+        return self::otherHome() !== null;
+    }
+
+    public static function getSiteHomePage(): ?ResponseInterface
+    {
+        $space = self::otherHome();
+        return $space ? new RedirectResponse(UrlHelper::createUrl('/consultation/index', $space)) : null;
     }
 
     public static function getAdditionalMajorityTypes(): array

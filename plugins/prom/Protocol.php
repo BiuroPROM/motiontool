@@ -35,11 +35,19 @@ class Protocol
         return trim((string)preg_replace(['/[ \t]+/', '/\n\s*\n+/'], [' ', "\n"], $text));
     }
 
+    /** Also if the document has been deleted since; getMyMotion() returns nothing in that case */
+    private static function motionOf(Amendment $amendment): Motion
+    {
+        /** @var Motion $motion */
+        $motion = Motion::find()->where(['id' => $amendment->motionId])->one();
+        return $motion;
+    }
+
     private static function itemTitle(IVotingItem $item): string
     {
         return match (true) {
             $item instanceof Motion => $item->getTitleWithPrefix(),
-            $item instanceof Amendment => 'Poprawka ' . $item->getFormattedTitlePrefix() . ' do: ' . $item->getMyMotion()->getTitleWithPrefix(),
+            $item instanceof Amendment => 'Poprawka ' . $item->getFormattedTitlePrefix() . ' do: ' . self::motionOf($item)->getTitleWithPrefix(),
             default => (string)$item->title,
         };
     }
@@ -61,7 +69,7 @@ class Protocol
     /** @return IVotingItem[] */
     private static function items(VotingBlock $voting): array
     {
-        return [...$voting->motions, ...$voting->amendments, ...array_filter($voting->questions, fn ($question): bool => !$question->isGeneralAbstention())];
+        return Votings::items($voting);
     }
 
     public static function decision(VotingBlock $voting, IVotingItem $item): string

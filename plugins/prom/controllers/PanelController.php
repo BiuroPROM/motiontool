@@ -6,20 +6,24 @@ namespace app\plugins\prom\controllers;
 
 use app\components\UrlHelper;
 use app\controllers\Base;
-use app\models\db\{User, VotingBlock};
+use app\models\db\{Consultation, User, VotingBlock};
 use app\models\exceptions\{FormError, Internal, ResponseException};
 use app\models\http\{HtmlErrorResponse, HtmlResponse, RedirectResponse, ResponseInterface};
 use app\models\settings\Privileges;
-use app\plugins\prom\{Circulation, Groups, Protocol, Settings, Votings};
+use app\plugins\prom\{Circulation, Documents, Groups, Protocol, Settings, Spaces, Votings};
 use yii\web\Response;
 
 class PanelController extends Base
 {
     /** Everything that changes something is only reachable by POST, which Yii checks for a CSRF token */
-    private const READ_ONLY = ['index', 'circulations', 'protocol', 'summary'];
+    private const READ_ONLY = ['index', 'circulations', 'protocol', 'summary', 'spaces', 'documents'];
 
     /** Who may vote and how the space is set up is up to the administration, not to whoever runs the votings */
-    private const ADMIN_ONLY = ['members', 'prepare', 'options', 'circulation-create', 'circulation-final', 'circulation-cancel'];
+    private const ADMIN_ONLY = ['members', 'prepare', 'options', 'circulation-create', 'circulation-final', 'circulation-cancel',
+        'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'documents', 'documents-delete', 'documents-restore'];
+
+    /** What is still possible in a closed Zjazd */
+    private const WHEN_CLOSED = [...self::READ_ONLY, 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada'];
 
     public function beforeAction($action): bool
     {
@@ -33,6 +37,9 @@ class PanelController extends Base
         }
         if ($action->id !== 'members' && !in_array($action->id, self::READ_ONLY, true) && !$this->getHttpRequest()->isPost) {
             throw new ResponseException(new HtmlErrorResponse(405, 'Tę operację wykonuje się przyciskiem w panelu PROM.'));
+        }
+        if (!in_array($action->id, self::WHEN_CLOSED, true) && ($action->id !== 'members' || $this->getHttpRequest()->isPost) && Spaces::state($this->consultation) === Spaces::CLOSED) {
+            throw new ResponseException($this->perform('index', '', fn () => Spaces::assertOpen($this->consultation)));
         }
         return true;
     }
@@ -59,17 +66,14 @@ class PanelController extends Base
         return new HtmlResponse($this->render('@app/plugins/prom/views/' . (Groups::isPrepared($this->consultation) ? 'index' : 'prepare')));
     }
 
+    /** The first space is the Rada; every Zjazd is created from the tab "Rada i Zjazdy" */
     public function actionPrepare(): RedirectResponse
     {
-        return $this->perform('members', 'Przestrzeń jest przygotowana. Teraz przypisz uczestników i zatwierdź prawo głosu.', function (): void {
-            $mode = (string)$this->getPostValue('mode', '');
-            if (!in_array($mode, [Settings::MODE_ZJAZD, Settings::MODE_RADA], true)) {
-                throw new FormError('Wybierz rodzaj przestrzeni.');
-            }
+        return $this->perform('members', 'Rada Reprezentantów jest gotowa. Teraz przypisz uczestników i zatwierdź prawo głosu.', function (): void {
             if (Groups::isPrepared($this->consultation)) {
                 throw new FormError('Ta przestrzeń jest już przygotowana.');
             }
-            Groups::prepare($this->consultation, $mode);
+            Spaces::makeRada($this->consultation);
         });
     }
 
@@ -210,5 +214,78 @@ class PanelController extends Base
     public function actionCirculationCancel(): RedirectResponse
     {
         return $this->perform('circulations', 'Przerwano głosowanie obiegowe.', fn () => Circulation::cancel($this->consultation, (int)$this->getPostValue('number', -1)));
+    }
+
+    public function actionSpaces(): ResponseInterface
+    {
+        if (!Groups::isPrepared($this->consultation)) {
+            return new RedirectResponse(UrlHelper::createUrl('/prom/panel/index'));
+        }
+        return new HtmlResponse($this->render('@app/plugins/prom/views/spaces'));
+    }
+
+    private function managedSpace(): Consultation
+    {
+        $space = Spaces::find($this->site, (int)$this->getPostValue('spaceId', 0));
+        if (!Spaces::mayManage($space)) {
+            throw new FormError('Nie masz uprawnień do tej przestrzeni.');
+        }
+        return $space;
+    }
+
+    public function actionSpaceCreate(): RedirectResponse
+    {
+        return $this->perform('spaces', 'Dodano Zjazd z uczestnikami przeniesionymi z Rady. Prawo głosu zatwierdź osobno w panelu tego Zjazdu.', fn () => Spaces::createZjazd(
+            $this->site,
+            (string)$this->getPostValue('title', ''),
+            (string)$this->getPostValue('firstDay', ''),
+            (string)$this->getPostValue('lastDay', '')
+        ));
+    }
+
+    public function actionSpaceChange(): RedirectResponse
+    {
+        return $this->perform('spaces', 'Zapisano Zjazd.', fn () => Spaces::changeZjazd(
+            $this->managedSpace(),
+            (string)$this->getPostValue('title', ''),
+            (string)$this->getPostValue('firstDay', ''),
+            (string)$this->getPostValue('lastDay', '')
+        ));
+    }
+
+    public function actionSpaceOpen(): RedirectResponse
+    {
+        return $this->perform('spaces', 'Zjazd jest otwarty dla uczestników.', fn () => Spaces::force($this->managedSpace(), Spaces::OPEN));
+    }
+
+    public function actionSpaceClose(): RedirectResponse
+    {
+        return $this->perform('spaces', 'Zjazd jest zamknięty. Uczestnicy mogą go nadal czytać.', fn () => Spaces::force($this->managedSpace(), Spaces::CLOSED));
+    }
+
+    public function actionSpaceRada(): RedirectResponse
+    {
+        return $this->perform('spaces', 'Ta przestrzeń jest teraz stałą przestrzenią Rady Reprezentantów.', fn () => Spaces::makeRada($this->managedSpace()));
+    }
+
+    public function actionDocuments(): ResponseInterface
+    {
+        if (!Groups::isPrepared($this->consultation)) {
+            return new RedirectResponse(UrlHelper::createUrl('/prom/panel/index'));
+        }
+        return new HtmlResponse($this->render('@app/plugins/prom/views/documents'));
+    }
+
+    public function actionDocumentsDelete(): RedirectResponse
+    {
+        return $this->perform('documents', 'Usunięto zaznaczone dokumenty. Możesz je przywrócić na dole strony.', fn () => Documents::delete(
+            $this->consultation,
+            array_map('intval', array_keys((array)$this->getPostValue('document', [])))
+        ));
+    }
+
+    public function actionDocumentsRestore(): RedirectResponse
+    {
+        return $this->perform('documents', 'Przywrócono dokument.', fn () => Documents::restore($this->consultation, (int)$this->getPostValue('documentId', 0)));
     }
 }

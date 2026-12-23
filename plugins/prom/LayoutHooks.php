@@ -19,6 +19,11 @@ class LayoutHooks extends Hooks
         return str_replace('<span class="logoImg"></span>', $logo, $before);
     }
 
+    public function getAntragsgruenAd(string $before): string
+    {
+        return ''; // the footer still names the software
+    }
+
     public function footerLine(string $before): string
     {
         return str_replace('</a>, Version ', '</a>, wersja ', $before);
@@ -39,9 +44,51 @@ class LayoutHooks extends Hooks
         return $end === false ? $before : substr($before, 0, $end) . $link . substr($before, $end);
     }
 
+    /** The Rada and the Zjazdy on top of every page */
+    public function beforeContent(string $before): string
+    {
+        $site = $this->consultation?->site;
+        $spaces = $site ? Spaces::visible($site) : [];
+        if ($spaces === []) {
+            return $before;
+        }
+        $main = $older = '';
+        $closed = 0;
+        foreach ($spaces as $space) {
+            $state = Spaces::state($space);
+            $current = $space->id === $this->consultation->id;
+            $label = Html::encode($space->title);
+            if ($state !== Spaces::OPEN) {
+                $label .= ' <small>(' . ($state === Spaces::CLOSED ? 'zamknięty' : 'jeszcze niewidoczny dla uczestników') . ')</small>';
+            }
+            $link = '<li' . ($current ? ' class="active"' : '') . '>' . Html::a($label, UrlHelper::createUrl('/consultation/index', $space), $current ? ['aria-current' => 'true'] : []) . '</li>';
+            // Only the last closed Zjazd stays next to the others
+            if ($state === Spaces::CLOSED && !$current && ++$closed > 1) {
+                $older .= $link;
+            } else {
+                $main .= $link;
+            }
+        }
+        if ($older !== '') {
+            $main .= '<li><details><summary>Wcześniejsze Zjazdy</summary><ul>' . $older . '</ul></details></li>';
+        }
+        return '<nav class="promSpaces" aria-label="Rada i Zjazdy"><ul>' . $main . '</ul></nav>' . $before;
+    }
+
     /** Tells everybody what they may do here, so that nobody finds out only when a voting is open */
     public function getConsultationPreWelcome(string $before): string
     {
+        if ($this->consultation && Groups::isPrepared($this->consultation)) {
+            $settings = Groups::settings($this->consultation);
+            $notice = match (Spaces::state($this->consultation)) {
+                Spaces::CLOSED => 'Ten Zjazd jest zamknięty. Możesz czytać dokumenty i wyniki głosowań.',
+                Spaces::WAITING => 'Uczestnicy jeszcze tego nie widzą. Zjazd otworzy się ' . date('d.m.Y', Spaces::opensAt((string)$settings->promFirstDay)) . '. Do tego czasu możesz go spokojnie przygotować.',
+                default => null,
+            };
+            if ($notice) {
+                return $before . '<div class="content"><div class="alert alert-info promStatus">' . $notice . '</div></div>';
+            }
+        }
         $user = User::getCurrentUser();
         if (!$user || !$this->consultation || !Groups::isPrepared($this->consultation)) {
             return $before;

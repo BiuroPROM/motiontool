@@ -14,7 +14,7 @@ GitHub Actions buduje z tego obraz `ghcr.io/biuroprom/prom-zjazd`. Głównej ga�
 
 Wszystko, co dotyczy głosowań, robi się w **Panelu PROM** (link w menu). Strony „Votings” programu nie używamy do zakładania ani zamykania głosowań.
 
-1. **Przygotuj przestrzeń**: Zjazd Członków albo Rada Reprezentantów. Powstaną grupy i uprawnienia.
+1. **Rada i Zjazdy**: pierwsza przestrzeń to stała Rada Reprezentantów. Każdy Zjazd dodaje się w zakładce „Rada i Zjazdy” (nazwa i daty). Otwiera się sam dwa miesiące przed pierwszym dniem, zamyka dzień po ostatnim o 23:59 i zostaje do czytania. Można go też otworzyć albo zamknąć ręcznie. Uczestnicy przechodzą z Rady, prawo głosu zatwierdza się osobno. Stare dokumenty usuwa się (i przywraca) w zakładce „Dokumenty”.
 2. **Uczestnicy**: przypisz kategorię i zatwierdź prawo głosu. Najwyżej jedna osoba z organizacji. Prawo głosu nie przechodzi na kopię przestrzeni, trzeba je zatwierdzić od nowa.
 3. **Sprawdź obecność**: na początku, po każdej przerwie i przed głosowaniem. Delegaci potwierdzają obecność jednym przyciskiem na stronie głównej.
 4. **Dodaj głosowanie**: wybierz rodzaj. Większość, podział na Izby i kworum ustawiają się same.

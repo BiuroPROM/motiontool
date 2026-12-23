@@ -1,0 +1,24 @@
+diff --git a/docker/apache-single-container/php.ini b/docker/apache-single-container/php.ini
+index 8c978f858..bb4999ada 100644
+--- a/docker/apache-single-container/php.ini
++++ b/docker/apache-single-container/php.ini
+@@ -9,4 +9,6 @@ session.upload_progress.enabled = 0
+ 
+ ; Notices belong into the log, not into the page (printed before the headers, they break every request)
+ display_errors = Off
++; Yii aborts the request on everything reported here, which is too much for mere deprecations
++error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+ log_errors = On
+diff --git a/models/db/ConsultationMotionType.php b/models/db/ConsultationMotionType.php
+index 96ede32c3..89be5a7f4 100644
+--- a/models/db/ConsultationMotionType.php
++++ b/models/db/ConsultationMotionType.php
+@@ -79,7 +79,7 @@ class ConsultationMotionType extends ActiveRecord implements IHasPolicies
+     public function setAttributes($values, $safeOnly = true): void
+     {
+         parent::setAttributes($values, $safeOnly);
+-        if (mb_strlen($this->motionPrefix) > 0) {
++        if (mb_strlen((string)$this->motionPrefix) > 0) {
+             $this->motionPrefix = mb_substr($this->motionPrefix, 0, 10);
+         }
+         if (mb_strlen($this->titleSingular) > 100) {

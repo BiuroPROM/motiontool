@@ -7,11 +7,12 @@ namespace app\plugins\prom\commands;
 use app\components\{RequestContext, UrlHelper};
 use app\models\db\{Consultation, User};
 use app\models\settings\Privileges;
-use app\plugins\prom\{Circulation, Groups, Votings};
+use app\models\exceptions\FormError;
+use app\plugins\prom\{Circulation, Groups, Spaces, Votings};
 use yii\console\Controller;
 
 /**
- * Moves the circulation votings on and sends reminders. Meant to be run once a minute.
+ * Opens and closes the spaces of the Zjazdy, moves the circulation votings on and sends reminders. Meant to be run once a minute.
  *
  * @extends Controller<\yii\console\Application>
  */
@@ -28,11 +29,19 @@ class TickController extends Controller
         $status = 0;
         foreach (Consultation::find()->all() as $consultation) {
             try {
-                if (!Groups::isPrepared($consultation) || Groups::settings($consultation)->promCirculations === []) {
+                if (!Groups::isPrepared($consultation) || $consultation->dateDeletion) {
                     continue;
                 }
                 UrlHelper::setCurrentSite($consultation->site);
                 UrlHelper::setCurrentConsultation($consultation);
+                try {
+                    Spaces::apply($consultation, time());
+                } catch (FormError) {
+                    // A voting is still open; next try in a minute
+                }
+                if (Groups::settings($consultation)->promCirculations === []) {
+                    continue;
+                }
                 // The voting log wants to know who opened and closed a voting
                 foreach (Votings::people($consultation) as $user) {
                     if ($user->hasPrivilege($consultation, Privileges::PRIVILEGE_CONSULTATION_SETTINGS, null)) {
