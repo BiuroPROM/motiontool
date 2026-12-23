@@ -1,0 +1,168 @@
+diff --git a/docker/apache-single-container/entrypoint.sh b/docker/apache-single-container/entrypoint.sh
+index 357c14e38..ff6cf44e7 100755
+--- a/docker/apache-single-container/entrypoint.sh
++++ b/docker/apache-single-container/entrypoint.sh
+@@ -28,5 +28,31 @@ else
+   php /var/www/html/yii app/auto-init
+ fi
+ 
++# Upgrade an existing schema only if AUTO_MIGRATE is set. App Service offers no shell in this image,
++# so without this switch there would be no way to apply migrations after an update.
++if [ "$AUTO_MIGRATE" = "true" ]; then
++  if [ "$(id -u)" = "0" ]; then
++    setpriv --reuid=www-data --regid=www-data --clear-groups php /var/www/html/yii migrate --interactive=0
++  else
++    php /var/www/html/yii migrate --interactive=0
++  fi
++fi
++
++# Deadlines and reminders of the circulation votings (plugin "prom"): checked once a minute.
++case ",$PLUGINS," in
++  *,prom,*)
++    (
++      while true; do
++        sleep 60
++        if [ "$(id -u)" = "0" ]; then
++          setpriv --reuid=www-data --regid=www-data --clear-groups php /var/www/html/yii prom/tick || true
++        else
++          php /var/www/html/yii prom/tick || true
++        fi
++      done
++    ) &
++    ;;
++esac
++
+ echo "Starting $@"
+ exec "$@"
+diff --git a/models/settings/EnvironmentConfigLoader.php b/models/settings/EnvironmentConfigLoader.php
+index 34cce2e5c..55d85628c 100644
+--- a/models/settings/EnvironmentConfigLoader.php
++++ b/models/settings/EnvironmentConfigLoader.php
+@@ -46,7 +46,7 @@ class EnvironmentConfigLoader
+         $password = self::getEnv('DB_PASSWORD', '');
+         $charset = self::getEnv('DB_CHARSET', 'utf8mb4');
+ 
+-        return [
++        $config = [
+             'class' => 'yii\db\Connection',
+             'dsn' => "mysql:host={$host};port={$port};dbname={$name}",
+             'username' => $user,
+@@ -54,6 +54,14 @@ class EnvironmentConfigLoader
+             'charset' => $charset,
+             'emulatePrepare' => true,
+         ];
++
++        // Managed databases like Azure Database for MySQL only accept encrypted connections
++        $sslCa = self::getEnv('DB_SSL_CA');
++        if ($sslCa) {
++            $config['attributes'] = [\PDO::MYSQL_ATTR_SSL_CA => $sslCa];
++        }
++
++        return $config;
+     }
+ 
+     /**
+diff --git a/web/css/_voting.scss b/web/css/_voting.scss
+index 2dafef095..4c922a3b8 100644
+--- a/web/css/_voting.scss
++++ b/web/css/_voting.scss
+@@ -95,6 +95,22 @@
+     }
+   }
+ 
++  // PROM: a row per chamber needs more room than the single row of totals
++  li:has(.organizationCounts) {
++    flex-wrap: wrap;
++
++    .votesDetailed {
++      flex-basis: 100% !important;
++      order: 3;
++    }
++    .votesDetailed table {
++      table-layout: auto;
++    }
++    .votesDetailed tbody th {
++      text-align: left;
++    }
++  }
++
+   .votesDetailed {
+     table {
+       width: 100%;
+diff --git a/web/js/vue/voting/VotingCommonMixins.js b/web/js/vue/voting/VotingCommonMixins.js
+index d13cb6f63..a74204623 100644
+--- a/web/js/vue/voting/VotingCommonMixins.js
++++ b/web/js/vue/voting/VotingCommonMixins.js
+@@ -100,10 +100,22 @@ export function getVotingCommonMixins(constants) {
+              * @returns {object|null} the counted votes of a group, or null if there are none to show
+              */
+             getResults: function (group) {
+-                if (!group.results || group.results.counts.length !== 1) {
++                if (!group.results) {
+                     return null;
+                 }
+-                return group.results.counts[0];
++                const totals = group.results.counts.filter(count => !count.organization);
++                return totals.length === 1 ? totals[0] : null;
++            },
++            /** The counts broken down by organization (PROM: by chamber), in addition to the total */
++            getResultsByOrganization: function (group) {
++                return group.results ? group.results.counts.filter(count => count.organization) : [];
++            },
++            getOrganizationVotes: function (counts, apiId) {
++                const found = counts.answers.find(count => count.answer === apiId);
++                return found ? found.votes : 0;
++            },
++            getOrganizationTotal: function (counts) {
++                return counts.answers.reduce((sum, count) => sum + count.votes, 0);
+             },
+             getVotesForAnswer: function (group, apiId) {
+                 const results = this.getResults(group);
+diff --git a/web_src/js/vue/voting/VotingAdmin.vue b/web_src/js/vue/voting/VotingAdmin.vue
+index a22ad8c4b..7e910f5d8 100644
+--- a/web_src/js/vue/voting/VotingAdmin.vue
++++ b/web_src/js/vue/voting/VotingAdmin.vue
+@@ -142,12 +142,19 @@
+                 <table class="votingTable votingTableSingle">
+                   <thead>
+                   <tr>
++                    <th v-if="getResultsByOrganization(group).length > 0"></th>
+                     <th v-for="answer in voting.answers">{{ answer.title }}</th>
+                     <th v-if="voting.answers.length > 1" v-t="['voting', 'admin_votes_total']"></th>
+                   </tr>
+                   </thead>
+                   <tbody>
++                  <tr v-for="counts in getResultsByOrganization(group)" :key="counts.organization" class="organizationCounts">
++                    <th scope="row">{{ counts.organization }}</th>
++                    <td v-for="answer in voting.answers">{{ getOrganizationVotes(counts, answer.api_id) }}</td>
++                    <td class="total" v-if="voting.answers.length > 1">{{ getOrganizationTotal(counts) }}</td>
++                  </tr>
+                   <tr>
++                    <th scope="row" v-if="getResultsByOrganization(group).length > 0" v-t="['voting', 'admin_votes_total']"></th>
+                     <td v-for="answer in voting.answers" :class="'voteCount_' + answer.api_id">
+                       {{ getVotesForAnswer(group, answer.api_id) }}
+                     </td>
+diff --git a/web_src/js/vue/voting/VotingBlockWidget.vue b/web_src/js/vue/voting/VotingBlockWidget.vue
+index 32b53dfcc..7ab7bc3e1 100644
+--- a/web_src/js/vue/voting/VotingBlockWidget.vue
++++ b/web_src/js/vue/voting/VotingBlockWidget.vue
+@@ -72,12 +72,19 @@
+                             <table class="votingTable votingTableSingle">
+                                 <thead>
+                                 <tr>
++                                  <th v-if="getResultsByOrganization(group).length > 0"></th>
+                                     <th v-for="answer in voting.answers">{{ answer.title }}</th>
+                                     <th v-if="voting.answers.length > 1" v-t="['voting', 'admin_votes_total']"></th>
+                                 </tr>
+                                 </thead>
+                                 <tbody>
++                                <tr v-for="counts in getResultsByOrganization(group)" :key="counts.organization" class="organizationCounts">
++                                  <th scope="row">{{ counts.organization }}</th>
++                                  <td v-for="answer in voting.answers">{{ getOrganizationVotes(counts, answer.api_id) }}</td>
++                                  <td class="total" v-if="voting.answers.length > 1">{{ getOrganizationTotal(counts) }}</td>
++                                </tr>
+                                 <tr>
++                                  <th scope="row" v-if="getResultsByOrganization(group).length > 0" v-t="['voting', 'admin_votes_total']"></th>
+                                     <td v-for="answer in voting.answers" :class="'voteCount_' + answer.api_id">
+                                         {{ getVotesForAnswer(group, answer.api_id) }}
+                                     </td>
