@@ -151,11 +151,18 @@ class Groups
     }
 
     /** @param string[] $titles */
-    public static function policy(Consultation $consultation, \app\models\db\IHasPolicies $base, array $titles): UserGroups
+    public static function policy(Consultation $consultation, \app\models\db\IHasPolicies $base, array $titles, bool $andAdmins = false): UserGroups
     {
         /** @var UserGroups $policy */
         $policy = IPolicy::getInstanceFromDb((string)UserGroups::getPolicyID(), $consultation, $base);
-        $policy->setAllowedUserGroups(array_map(fn (string $title) => self::get($consultation, $title), $titles));
+        $groups = array_map(fn (string $title) => self::get($consultation, $title), $titles);
+        if ($andAdmins) {
+            array_push($groups, ...array_values(array_filter(
+                $consultation->getAllAvailableUserGroups([], true),
+                fn (ConsultationUserGroup $group): bool => in_array($group->templateId, [ConsultationUserGroup::TEMPLATE_SITE_ADMIN, ConsultationUserGroup::TEMPLATE_CONSULTATION_ADMIN], true)
+            )));
+        }
+        $policy->setAllowedUserGroups($groups);
         return $policy;
     }
 
@@ -164,10 +171,10 @@ class Groups
     {
         foreach ($consultation->motionTypes as $type) {
             if (!$type->amendmentsOnly) {
-                $type->setMotionPolicy(self::policy($consultation, $type, self::DELEGATES));
+                $type->setMotionPolicy(self::policy($consultation, $type, self::DELEGATES, true));
             }
-            $type->setAmendmentPolicy(self::policy($consultation, $type, self::DELEGATES));
-            $type->setCommentPolicy(self::policy($consultation, $type, [...self::DELEGATES, self::YOUTH]));
+            $type->setAmendmentPolicy(self::policy($consultation, $type, self::DELEGATES, true));
+            $type->setCommentPolicy(self::policy($consultation, $type, [...self::DELEGATES, self::YOUTH], true));
             $type->save();
         }
     }
@@ -209,7 +216,11 @@ class Groups
         $settings->promLastDay = null;
         $settings->promForced = null;
         $settings->promState = null;
-        $settings->promDeleted = [];
+        $settings->promExported = [];
+        $settings->promSummaryAt = null;
+        $settings->promClosedAt = null;
+        $settings->promArchivedAt = null;
+        $settings->promMails = [];
         $settings->maintenanceMode = false;
         $settings->promSecondDate = false;
         $settings->promVotesPublic = VotingBlock::VOTES_PUBLIC_ALL;

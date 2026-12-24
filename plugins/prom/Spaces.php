@@ -4,21 +4,24 @@ declare(strict_types=1);
 
 namespace app\plugins\prom;
 
-use app\models\db\{Consultation, ConsultationAgendaItem, Site, User};
+use app\components\mail\Tools as MailTools;
+use app\models\db\{Consultation, ConsultationAgendaItem, EMailLog, Site, User};
 use app\models\exceptions\FormError;
 use app\models\forms\ConsultationCreateForm;
 use app\models\policies\IPolicy;
-use app\models\settings\{Consultation as ConsultationSettings, Privileges};
+use app\models\settings\{AntragsgruenApp, Consultation as ConsultationSettings, Privileges};
 
 /**
- * The Rada is one permanent space. Every Zjazd is a space of its own, which opens two months before
- * its first day and closes after its last day. A closed Zjazd can still be read.
+ * The Rada is the main space and stays. A Zjazd is opened within it for a while: two months before its first day until
+ * the day after its last one. Two weeks later it is deleted, provided that the administration has downloaded its archive.
  */
 class Spaces
 {
     public const WAITING = 'waiting';
     public const OPEN = 'open';
     public const CLOSED = 'closed';
+
+    public const DELETE_AFTER_DAYS = 14;
 
     public const RADA_TITLE = 'Rada Reprezentantów';
 
@@ -154,6 +157,10 @@ class Spaces
 
         $state = self::expectedState($settings, $now);
         if ($state === $settings->promState) {
+            if ($state === self::CLOSED && $settings->promClosedAt === null) {
+                $settings->promClosedAt = $now; // closed by an earlier version
+                Groups::saveSettings($space, $settings);
+            }
             return false;
         }
         if ($state !== self::OPEN) {
@@ -172,9 +179,13 @@ class Spaces
             Groups::allowDelegates($space);
         }
 
+        $settings->promClosedAt = $state === self::CLOSED ? $now : null;
+        $settings->promArchivedAt = null;
+        $settings->promMails = [];
         $settings->maintenanceMode = $state === self::WAITING; // only the administration has access
         $settings->hasSpeechLists = $state !== self::CLOSED;
         $settings->speechPage = $state !== self::CLOSED;
+        $settings->hasCurrentlyDebated = $state !== self::CLOSED && $settings->promMode === Settings::MODE_ZJAZD; // needs a room and a projector
         $first = $settings->promState === null;
         if ($first && $settings->promMode === Settings::MODE_RADA) {
             $settings->startLayoutType = ConsultationSettings::START_LAYOUT_STD; // an agenda belongs to a Zjazd
@@ -193,8 +204,38 @@ class Spaces
         return true;
     }
 
-    /** The space people get to first. There is only one Rada and it stays */
-    public static function makeRada(Consultation $space): void
+    /** A space with everything of another one but its documents and votings */
+    private static function copy(Consultation $template, string $title, string $path): Consultation
+    {
+        $taken = array_map(fn (Consultation $space): string => mb_strtolower((string)$space->urlPath), $template->site->consultations);
+        $base = $path;
+        for ($i = 2; in_array($path, $taken, true); $i++) {
+            $path = $base . '-' . $i;
+        }
+        $form = new ConsultationCreateForm($template->site);
+        $form->settingsType = ConsultationCreateForm::SETTINGS_TYPE_TEMPLATE;
+        $form->template = $template;
+        $form->templateSubselection = [
+            ConsultationCreateForm::SUBSELECTION_MOTION_TYPES, ConsultationCreateForm::SUBSELECTION_USERS,
+            ConsultationCreateForm::SUBSELECTION_TAGS, ConsultationCreateForm::SUBSELECTION_TEXTS,
+        ];
+        $form->setAsDefault = false;
+        $form->title = $title;
+        $form->titleShort = mb_substr($title, 0, Consultation::TITLE_SHORT_MAX_LEN);
+        $form->urlPath = $path;
+        $form->createConsultation();
+
+        /** @var Consultation $space */
+        $space = Consultation::findOne(['siteId' => $template->siteId, 'urlPath' => $path]);
+        return $space;
+    }
+
+    /**
+     * The space people get to first. There is only one Rada and it stays.
+     *
+     * @return Consultation the Rada: the given space, or a new one if a Zjazd has already voted in it
+     */
+    public static function makeRada(Consultation $space): Consultation
     {
         $other = self::rada($space->site);
         if ($other && $other->id !== $space->id) {
@@ -203,7 +244,17 @@ class Spaces
         if (Groups::isPrepared($space)) {
             $settings = Groups::settings($space);
             if ($settings->promVotings !== [] || $settings->promCirculations !== []) {
-                throw new FormError('W tej przestrzeni odbyły się już głosowania Zjazdu, dlatego nie można jej zmienić.');
+                $transaction = Consultation::getDb()->beginTransaction();
+                try {
+                    $rada = self::copy($space, self::RADA_TITLE, 'rada');
+                    self::makeRada($rada);
+                    $transaction->commit();
+                } catch (\Throwable $e) {
+                    $transaction->rollBack();
+                    throw $e;
+                }
+                $space->site->refresh();
+                return $rada;
             }
             $settings->promMode = Settings::MODE_RADA;
             $settings->promFirstDay = null;
@@ -225,6 +276,7 @@ class Spaces
         $site->currentConsultationId = $space->id;
         $site->status = Site::STATUS_ACTIVE;
         $site->save();
+        return $space;
     }
 
     /** The name given by prom/azure/azuredeploy.json */
@@ -266,29 +318,9 @@ class Spaces
             throw new FormError('Najpierw przygotuj przestrzeń Rady Reprezentantów.');
         }
 
-        $taken = array_map(fn (Consultation $space): string => mb_strtolower((string)$space->urlPath), $site->consultations);
-        $path = $base = 'zjazd-' . substr($firstDay, 0, 7);
-        for ($i = 2; in_array($path, $taken, true); $i++) {
-            $path = $base . '-' . $i;
-        }
-
         $transaction = Consultation::getDb()->beginTransaction();
         try {
-            $form = new ConsultationCreateForm($site);
-            $form->settingsType = ConsultationCreateForm::SETTINGS_TYPE_TEMPLATE;
-            $form->template = $rada;
-            $form->templateSubselection = [
-                ConsultationCreateForm::SUBSELECTION_MOTION_TYPES, ConsultationCreateForm::SUBSELECTION_USERS,
-                ConsultationCreateForm::SUBSELECTION_TAGS, ConsultationCreateForm::SUBSELECTION_TEXTS,
-            ];
-            $form->setAsDefault = false;
-            $form->title = $title;
-            $form->titleShort = $title;
-            $form->urlPath = $path;
-            $form->createConsultation();
-
-            /** @var Consultation $space */
-            $space = Consultation::findOne(['siteId' => $site->id, 'urlPath' => $path]);
+            $space = self::copy($rada, $title, 'zjazd-' . substr($firstDay, 0, 7));
             Groups::prepare($space, Settings::MODE_ZJAZD);
             $settings = Groups::settings($space);
             $settings->promFirstDay = $firstDay;
@@ -356,6 +388,116 @@ class Spaces
         $settings->promForced = $state;
         Groups::saveSettings($space, $settings);
         self::apply($space, time());
+    }
+
+    public static function isEmpty(Consultation $space): bool
+    {
+        return $space->motions === [] && Groups::settings($space)->promVotings === [];
+    }
+
+    /** Null if the Zjazd may be deleted, otherwise what has to be done before */
+    public static function deletionProblem(Consultation $space): ?string
+    {
+        $settings = Groups::settings($space);
+        if (self::isEmpty($space)) {
+            return null;
+        }
+        if (self::state($space) !== self::CLOSED) {
+            return 'Najpierw zamknij Zjazd.';
+        }
+        return $settings->promArchivedAt === null ? 'Najpierw pobierz archiwum.' : null;
+    }
+
+    public static function deletesAt(Consultation $space): ?int
+    {
+        $closedAt = Groups::settings($space)->promClosedAt;
+        return $closedAt === null ? null : $closedAt + self::DELETE_AFTER_DAYS * 86400;
+    }
+
+    public static function archive(Consultation $space, User $author): string
+    {
+        self::assertZjazd($space);
+        Votings::completeResults($space);
+        $content = Protocol::archive($space, $author);
+        if (self::state($space) === self::CLOSED) {
+            $settings = Groups::settings($space);
+            $settings->promArchivedAt = time();
+            Groups::saveSettings($space, $settings);
+        }
+        return $content;
+    }
+
+    /** For good. The accounts of the participants stay, as they are needed in the Rada */
+    public static function delete(Consultation $space): void
+    {
+        self::assertZjazd($space);
+        if ($problem = self::deletionProblem($space)) {
+            throw new FormError($problem);
+        }
+        $rada = self::rada($space->site);
+        if (!$rada) {
+            throw new FormError('Najpierw utwórz przestrzeń Rady Reprezentantów.');
+        }
+        $transaction = Consultation::getDb()->beginTransaction();
+        try {
+            Purge::space($space);
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+            throw $e;
+        }
+        $space->site->refresh();
+    }
+
+    /**
+     * Deletes a closed Zjazd when its time has come, and reminds the administration of the archive before
+     *
+     * @return bool true if it has been deleted
+     */
+    public static function cleanUp(Consultation $space, int $now): bool
+    {
+        if (!Groups::isPrepared($space) || Groups::settings($space)->promMode !== Settings::MODE_ZJAZD || self::state($space) !== self::CLOSED || !self::rada($space->site)) {
+            return false;
+        }
+        $deletesAt = self::deletesAt($space);
+        if ($deletesAt === null) {
+            return false;
+        }
+        $problem = self::deletionProblem($space);
+        if ($now >= $deletesAt && $problem === null) {
+            self::delete($space);
+            return true;
+        }
+        if ($problem !== null) {
+            $how = "\n\nArchiwum pobierzesz w Panelu PROM, w zakładce „Rada i Zjazdy”. Są w nim projekt protokołu, protokoły głosowań oraz wszystkie dokumenty i poprawki.";
+            if ($now >= $deletesAt) {
+                self::mail($space, 'overdue', 'Zjazd czeka na usunięcie – pobierz archiwum', 'Minął termin usunięcia Zjazdu „' . $space->title . '”, ale nikt nie pobrał jego archiwum. Bez tego platforma niczego nie usunie.' . $how);
+            } elseif ($now >= $deletesAt - 3 * 86400) {
+                self::mail($space, 'soon', 'Pobierz archiwum Zjazdu', 'Zjazd „' . $space->title . '” ma zostać usunięty z platformy ' . Circulation::format($deletesAt) . ', a nikt nie pobrał jeszcze jego archiwum.' . $how);
+            } else {
+                self::mail($space, 'closed', 'Zjazd zamknięty – pobierz archiwum', 'Zjazd „' . $space->title . '” jest zamknięty. Pobierz jego archiwum. Po pobraniu Zjazd zostanie usunięty z platformy ' . Circulation::format($deletesAt) . ', razem z dokumentami i głosowaniami.' . $how);
+            }
+        }
+        return false;
+    }
+
+    private static function mail(Consultation $space, string $occasion, string $subject, string $text): void
+    {
+        $settings = Groups::settings($space);
+        if (isset($settings->promMails[$occasion])) {
+            return;
+        }
+        // Noted before sending: a failure must not mail everybody again every minute
+        $settings->promMails[$occasion] = time();
+        Groups::saveSettings($space, $settings);
+        $link = rtrim(AntragsgruenApp::getInstance()->domainPlain, '/') . '/' . self::rada($space->site)?->urlPath;
+        foreach (Circulation::admins($space) as $user) {
+            try {
+                MailTools::sendWithLog(EMailLog::TYPE_OTHER, $space, (string)$user->email, $user->id, '[PROM] ' . $subject, "Cześć,\n\n" . $text . "\n\nPlatforma: " . $link . "\n\nPROM");
+            } catch (\Throwable $e) {
+                \Yii::error('PROM: e-mail to user ' . $user->id . ' failed: ' . $e->getMessage());
+            }
+        }
     }
 
     private static function assertZjazd(Consultation $space): void

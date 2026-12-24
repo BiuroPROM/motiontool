@@ -124,6 +124,21 @@ class Circulation
         return $number;
     }
 
+    /**
+     * Several documents on the same dates. Each of them has votings and a protocol of its own.
+     *
+     * @param int[] $motionIds
+     */
+    public static function createAll(Consultation $consultation, array $motionIds, string $amendUntil, string $amendVoteUntil, string $textUntil, string $finalUntil, int $now): void
+    {
+        if ($motionIds === []) {
+            throw new FormError('Zaznacz co najmniej jeden projekt.');
+        }
+        foreach ($motionIds as $motionId) {
+            self::create($consultation, $motionId, $amendUntil, $amendVoteUntil, $textUntil, $finalUntil, $now);
+        }
+    }
+
     public static function tick(Consultation $consultation, int $now): void
     {
         foreach (array_keys(Groups::settings($consultation)->promCirculations) as $number) {
@@ -261,6 +276,15 @@ class Circulation
         return count(array_filter($motion->amendments, fn ($amendment): bool => $amendment->votingStatus === IMotion::STATUS_ACCEPTED));
     }
 
+    /** @return array<string, string> the lists of voters */
+    public static function groupTitles(int $number): array
+    {
+        return [
+            VoteTypes::CIRCULATION => 'Obieg ' . ($number + 1) . ' – stanowisko',
+            VoteTypes::CIRCULATION_AMENDMENT => 'Obieg ' . ($number + 1) . ' – poprawki',
+        ];
+    }
+
     /** @param \app\models\db\IVotingItem[] $items */
     private static function openVoting(Consultation $consultation, int $number, string $type, string $title, array $items, int $now): VotingBlock
     {
@@ -269,7 +293,7 @@ class Circulation
         $group = new ConsultationUserGroup();
         $group->siteId = $consultation->siteId;
         $group->consultationId = $consultation->id;
-        $group->title = 'Obieg ' . ($number + 1) . ($type === VoteTypes::CIRCULATION ? ' – stanowisko' : ' – poprawki');
+        $group->title = self::groupTitles($number)[$type];
         $group->position = 100;
         $group->selectable = 0;
         $group->save();
@@ -367,7 +391,7 @@ class Circulation
     }
 
     /** @return User[] */
-    private static function admins(Consultation $consultation): array
+    public static function admins(Consultation $consultation): array
     {
         return array_values(array_filter(
             Votings::people($consultation),
