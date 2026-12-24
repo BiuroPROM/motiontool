@@ -1,6 +1,0 @@
-.promSpaces { margin: 0 0 14px; }
-.promSpaces ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.promSpaces a, .promSpaces summary { display: block; padding: 7px 14px; border: 1px solid #145214; border-radius: 18px; background: #fff; color: #145214; cursor: pointer; }
-.promSpaces a:hover, .promSpaces a:focus, .promSpaces summary:hover { background: #e6f7e6; text-decoration: none; }
-.promSpaces .active a { background: #145214; color: #fff; font-weight: bold; }
-.promSpaces details ul { margin-top: 8px; }
