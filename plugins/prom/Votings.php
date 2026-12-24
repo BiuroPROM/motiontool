@@ -83,7 +83,7 @@ class Votings
      * @param array<string, mixed> $meta
      * @param IVotingItem[] $items
      */
-    public static function create(Consultation $consultation, string $title, array $meta, string $voters, int $majority, int $quorum, array $items = [], bool $presence = false): VotingBlock
+    public static function create(Consultation $consultation, string $title, array $meta, string $voters, int $majority, int $quorum, array $items = [], bool $presence = false, bool $together = false): VotingBlock
     {
         Groups::assertSpaceLeft($consultation);
         $settings = Groups::settings($consultation);
@@ -113,8 +113,17 @@ class Votings
             $question->votingBlockId = $voting->id;
             $question->save();
         }
+        $groupId = $together && count($items) > 1 ? uniqid() : null;
         foreach ($items as $item) {
             $item->addToVotingBlock($voting, true);
+            if ($groupId) {
+                // One vote that counts for all of them
+                $data = $item->getVotingData();
+                $data->itemGroupSameVote = $groupId;
+                $data->itemGroupName = $title;
+                $item->setVotingData($data);
+                $item->save();
+            }
         }
 
         $settings->promVotings[$voting->id] = $meta;
@@ -145,7 +154,8 @@ class Votings
         return $items;
     }
 
-    public static function createFromPanel(Consultation $consultation, string $type, string $title, string $itemKey): VotingBlock
+    /** @param string[] $itemKeys keys of selectableItems() */
+    public static function createFromPanel(Consultation $consultation, string $type, string $title, array $itemKeys, bool $together): VotingBlock
     {
         $settings = Groups::settings($consultation);
         $definition = VoteTypes::forMode($settings->promMode)[$type] ?? null;
@@ -153,25 +163,34 @@ class Votings
             throw new FormError('Wybierz rodzaj głosowania.');
         }
 
-        $item = null;
-        if ($itemKey !== '') {
-            if (!isset(self::selectableItems($consultation)[$itemKey])) {
+        $selectable = self::selectableItems($consultation);
+        $items = [];
+        foreach (array_unique($itemKeys) as $itemKey) {
+            if (!isset($selectable[$itemKey])) {
                 throw new FormError('Tego dokumentu nie można teraz poddać pod głosowanie.');
             }
             [$kind, $id] = explode('-', $itemKey);
             /** @var Motion|Amendment $item */
             $item = $kind === 'motion' ? $consultation->getMotion($id) : $consultation->getAmendment((int)$id);
             // A change of the Statut is itself technically an amendment to it, so it may be either of the two
-            if (is_a($item, Amendment::class) !== !empty($definition['amendment']) && $type !== 'statut') {
+            if (is_a($item, Amendment::class) !== !empty($definition['amendment']) && $type !== 'statut' && empty($definition['mixed'])) {
                 throw new FormError(is_a($item, Amendment::class)
                     ? 'Wybrano poprawkę. Rodzajem głosowania musi być „poprawka” albo „zmiana Statutu”.'
                     : 'Do tego rodzaju głosowania wybierz poprawkę, a nie cały dokument.');
             }
+            $items[] = $item;
+        }
+        if ($items === [] && !empty($definition['mixed'])) {
+            throw new FormError('Zaznacz dokumenty lub poprawki, nad którymi będzie głosowanie.');
         }
 
         $title = trim($title);
         if ($title === '') {
-            $title = $item ? $definition['name'] . ': ' . self::selectableItems($consultation)[$itemKey] : $definition['name'];
+            $title = match (count($items)) {
+                0 => $definition['name'],
+                1 => $definition['name'] . ': ' . $selectable[reset($itemKeys)],
+                default => $definition['name'] . ' (pozycji: ' . count($items) . ')',
+            };
         }
         $rule = $definition['rule'];
         $quorum = IQuorumType::QUORUM_TYPE_NONE;
@@ -180,7 +199,7 @@ class Votings
         }
         $meta = ['type' => $type, 'rule' => $rule, 'question' => trim(($definition['question'] ?? '') !== '' ? $definition['question'] . ($title !== $definition['name'] ? ' (' . $title . ')' : '') : $title)];
 
-        return self::create($consultation, $title, $meta, Groups::PRESENT, VoteTypes::majority($rule), $quorum, $item ? [$item] : []);
+        return self::create($consultation, $title, $meta, Groups::PRESENT, VoteTypes::majority($rule), $quorum, $items, together: $together);
     }
 
     /** Null if the voting may be opened right away, otherwise what is missing */
@@ -281,7 +300,7 @@ class Votings
         }
     }
 
-    private static function itemKey(IVotingItem $item): string
+    public static function itemKey(IVotingItem $item): string
     {
         return strtolower((new \ReflectionClass($item))->getShortName()) . $item->id;
     }
@@ -316,6 +335,49 @@ class Votings
         $settings = Groups::settings($consultation);
         unset($settings->promVotings[$voting->id]);
         Groups::saveSettings($consultation, $settings);
+    }
+
+    /** @return int[] finished votings without a document, or only with documents that have been removed */
+    public static function clearable(Consultation $consultation): array
+    {
+        return array_values(array_map(fn (VotingBlock $voting): int => $voting->id, array_filter(self::all($consultation), fn (VotingBlock $voting): bool => $voting->isClosed()
+            && !isset(self::meta($voting)['circulation'])
+            && !array_filter(self::items($voting), fn (IVotingItem $item): bool => !is_a($item, VotingQuestion::class)))));
+    }
+
+    public static function summaryIsCurrent(Consultation $consultation): bool
+    {
+        $settings = Groups::settings($consultation);
+        return $settings->promSummaryAt !== null
+            && $settings->promSummaryAt >= max([0, ...array_map(fn (array $meta): int => $meta['closedAt'] ?? 0, array_values($settings->promVotings))]);
+    }
+
+    /** Presence checks and procedural votings would pile up in the Rada, which is never closed */
+    public static function clear(Consultation $consultation): void
+    {
+        self::assertNothingOpen($consultation);
+        $ids = self::clearable($consultation);
+        if ($ids === []) {
+            throw new FormError('Nie ma zakończonych głosowań do usunięcia. Głosowania nad dokumentami znikają razem z dokumentami.');
+        }
+        if (!self::summaryIsCurrent($consultation)) {
+            throw new FormError('Najpierw pobierz projekt protokołu posiedzenia.');
+        }
+        $transaction = Consultation::getDb()->beginTransaction();
+        try {
+            Purge::votings($consultation, $ids);
+            Documents::deleteLog($consultation, [], [], $ids);
+            $settings = Groups::settings($consultation);
+            $settings->promVotings = array_diff_key($settings->promVotings, array_flip($ids));
+            $settings->promLog = [];
+            $settings->promPresenceVotingId = null;
+            Groups::saveSettings($consultation, $settings);
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+            throw $e;
+        }
+        $consultation->flushCacheWithChildren(null);
     }
 
     public static function startPresence(Consultation $consultation): void

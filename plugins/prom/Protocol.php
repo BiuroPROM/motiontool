@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace app\plugins\prom;
 
-use app\models\db\{Amendment, Consultation, IMotion, IVotingItem, Motion, User, VotingBlock};
+use app\models\db\{Amendment, AmendmentSection, Consultation, IMotion, IVotingItem, Motion, User, VotingBlock};
 use app\models\exceptions\FormError;
+use app\models\sectionTypes\TextSimple;
 
 class Protocol
 {
@@ -64,6 +65,108 @@ class Protocol
         foreach ($texts as [$title, $text]) {
             $doc->field(count($texts) > 1 ? $title : 'Tekst', "\n" . $text);
         }
+    }
+
+    /** Additions in [+ … +], deletions in [– … –] */
+    private static function addAmendmentText(Docx $doc, Amendment $amendment): void
+    {
+        foreach ($amendment->getSortedSections(true) as $section) {
+            /** @var AmendmentSection $section */
+            $type = $section->getSectionType();
+            if ($type instanceof TextSimple) {
+                $html = $type->getAmendmentPlainHtml();
+                $label = 'Zmiana';
+                $text = self::plain((string)preg_replace(['/<ins[^>]*>/i', '/<\\/ins>/i', '/<del[^>]*>/i', '/<\\/del>/i'], ['[+', '+]', '[–', '–]'], $html));
+            } else {
+                $label = 'Zmiana: ' . $section->getSettings()->title;
+                $new = self::plain($section->getData());
+                $text = $new === self::plain((string)$section->getOriginalMotionSection()?->getData()) ? '' : $new;
+            }
+            if ($text !== '') {
+                $doc->field($label, "\n" . $text);
+            }
+        }
+        foreach (['Treść opisowa' => (string)$amendment->changeEditorial, 'Uzasadnienie' => (string)$amendment->changeExplanation] as $label => $html) {
+            if (($text = self::plain($html)) !== '') {
+                $doc->field($label, "\n" . $text);
+            }
+        }
+    }
+
+    /**
+     * Everything the platform knows about the documents, before they are removed from it
+     *
+     * @param Motion[][] $documents lists of versions, newest first
+     */
+    public static function documents(Consultation $consultation, array $documents, User $author): string
+    {
+        $statuses = $consultation->getStatuses()->getStatusNames(true);
+        $describe = function (Docx $doc, IMotion $item) use ($statuses): void {
+            $doc->field('Zgłosili', $item->getInitiatorsStr() ?: '–');
+            $doc->field('Data zgłoszenia', self::date((int)strtotime((string)$item->dateCreation)));
+            $doc->field('Stan', $statuses[$item->status] ?? '–');
+        };
+
+        $doc = new Docx();
+        $doc->title(count($documents) === 1 ? 'Protokół dokumentu' : 'Protokół dokumentów');
+        $doc->text("Polska Rada Organizacji Młodzieżowych\n" . $consultation->title);
+        $doc->text('Sporządzono ' . self::date(time()) . ', ' . $author->name . '. W poprawkach [+ … +] oznacza tekst dodany, a [– … –] tekst skreślony.');
+        foreach ($documents as $versions) {
+            $newest = $versions[0];
+            $doc->heading($newest->getTitleWithPrefix());
+            $describe($doc, $newest);
+            $doc->field('Poprawek', (string)array_sum(array_map(fn (Motion $motion): int => count($motion->amendments), $versions)));
+            self::addMotionText($doc, $newest);
+            foreach (array_slice($versions, 1) as $older) {
+                $doc->heading('Wcześniejsza wersja: ' . $older->getTitleWithPrefix() . ' (wersja ' . $older->version . ')');
+                $describe($doc, $older);
+                self::addMotionText($doc, $older);
+            }
+            foreach (array_reverse($versions) as $motion) {
+                foreach ($motion->amendments as $amendment) {
+                    $doc->heading('Poprawka ' . $amendment->getFormattedTitlePrefix() . ' do: ' . $motion->getTitleWithPrefix());
+                    $describe($doc, $amendment);
+                    self::addAmendmentText($doc, $amendment);
+                }
+            }
+
+            $votings = [];
+            foreach (array_reverse(Documents::items($versions)) as $item) {
+                $voting = $item->votingBlockId ? $consultation->getVotingBlock($item->votingBlockId) : null;
+                if ($voting?->isClosed() && isset(Votings::meta($voting)['results'][Votings::itemKey($item)])) {
+                    $votings[$voting->id][] = $item;
+                }
+            }
+            ksort($votings);
+            foreach ($votings as $votingId => $items) {
+                /** @var VotingBlock $voting */
+                $voting = $consultation->getVotingBlock($votingId);
+                $type = VoteTypes::describe(Votings::meta($voting)['type'], Groups::settings($consultation)->promMode);
+                $doc->heading('Głosowanie: ' . $voting->title);
+                $doc->field('Rodzaj', $type['name'] . ($type['basis'] !== '' ? ' (' . $type['basis'] . ')' : ''));
+                $doc->field('Rozpoczęcie i zakończenie', self::date(self::openedAt($voting)) . ' – ' . self::date(self::closedAt($voting)));
+                $doc->field('Wymagana większość', VoteTypes::majorityName($voting));
+                self::addResults($doc, $voting, $items);
+                self::addVoteList($doc, $voting, $items, 'Lista głosów');
+            }
+        }
+        return $doc->build();
+    }
+
+    /** Everything about a Zjazd in one file, before it is deleted */
+    public static function archive(Consultation $consultation, User $author): string
+    {
+        $files = ['Projekt protokolu Zjazdu.docx' => self::summary($consultation, $author)];
+        $documents = Documents::all($consultation);
+        if ($documents) {
+            $files['Dokumenty i poprawki.docx'] = self::documents($consultation, $documents, $author);
+        }
+        foreach (Votings::all($consultation) as $voting) {
+            if ($voting->isClosed() && self::items($voting) !== []) {
+                $files['Glosowania/' . self::filename($voting)] = self::forVoting($voting, $author);
+            }
+        }
+        return Docx::zip($files);
     }
 
     /** @return IVotingItem[] */
@@ -153,9 +256,9 @@ class Protocol
     }
 
     /** @param IVotingItem[] $items */
-    private static function addVoteList(Docx $doc, VotingBlock $voting, array $items): void
+    private static function addVoteList(Docx $doc, VotingBlock $voting, array $items, string $heading = 'Załącznik: lista głosów'): void
     {
-        $doc->heading('Załącznik: lista głosów');
+        $doc->heading($heading);
         foreach ($items as $item) {
             if (count($items) > 1) {
                 $doc->field('Dotyczy', self::itemTitle($item));
@@ -201,12 +304,29 @@ class Protocol
         $doc->field('Rozstrzygnięcie', self::decision($voting, $item));
     }
 
+    /** @param IVotingItem[] $items */
+    private static function addResults(Docx $doc, VotingBlock $voting, array $items): void
+    {
+        foreach ($items as $item) {
+            if (count($items) > 1) {
+                $doc->field('Dotyczy', self::itemTitle($item));
+            }
+            self::addResult($doc, $voting, $item);
+        }
+    }
+
+    /** @param IVotingItem[] $items */
+    private static function votedTogether(array $items): bool
+    {
+        return count($items) > 1 && $items[0]->getVotingData()->itemGroupSameVote !== null;
+    }
+
     private static function meeting(VotingBlock $voting, User $author): string
     {
         $consultation = $voting->getMyConsultation();
         $mode = Groups::settings($consultation)->promMode;
         $type = VoteTypes::describe(Votings::meta($voting)['type'], $mode);
-        $item = self::items($voting)[0];
+        $items = self::items($voting);
 
         $doc = new Docx();
         $doc->title(Module::isPresenceCheck($voting) ? 'Protokół sprawdzenia obecności' : 'Protokół głosowania');
@@ -218,15 +338,22 @@ class Protocol
         }
         $doc->field('Rozpoczęcie i zakończenie', self::date(self::openedAt($voting)) . ' – ' . self::date(self::closedAt($voting)));
         if (!Module::isPresenceCheck($voting)) {
-            $doc->field('Treść', self::itemTitle($item));
-            if ($item instanceof Motion) {
-                self::addMotionText($doc, $item);
+            foreach ($items as $number => $item) {
+                $doc->field('Treść' . (count($items) > 1 ? ', pozycja ' . ($number + 1) : ''), self::itemTitle($item));
+                if ($item instanceof Motion) {
+                    self::addMotionText($doc, $item);
+                } elseif ($item instanceof Amendment) {
+                    self::addAmendmentText($doc, $item);
+                }
+            }
+            if (self::votedTogether($items)) {
+                $doc->field('Sposób głosowania', 'jeden głos na wszystkie pozycje razem');
             }
             $doc->field('Wymagana większość', VoteTypes::majorityName($voting));
         }
         $doc->heading('Wynik');
-        self::addResult($doc, $voting, $item);
-        self::addVoteList($doc, $voting, [$item]);
+        self::addResults($doc, $voting, $items);
+        self::addVoteList($doc, $voting, $items);
         $doc->heading('Podpisy');
         $doc->field('Protokół sporządził(a)', $author->name . '    ' . self::BLANK);
         $doc->field($mode === Settings::MODE_RADA ? 'Prowadzący posiedzenie' : 'Przewodniczący obrad', self::BLANK);
@@ -287,11 +414,16 @@ class Protocol
                 continue; // they have a protocol of their own
             }
             $number++;
-            $item = self::items($voting)[0];
+            $items = self::items($voting);
+            if ($items === []) {
+                continue;
+            }
             $doc->field($number . '. ' . $voting->title, VoteTypes::describe($meta['type'], $settings->promMode)['name'] . ', ' . self::date(self::closedAt($voting)));
-            self::addResult($doc, $voting, $item);
-            if ($item instanceof Motion && Votings::outcome($voting, $item) === IMotion::STATUS_ACCEPTED) {
-                self::addMotionText($doc, $item);
+            self::addResults($doc, $voting, $items);
+            foreach ($items as $item) {
+                if ($item instanceof Motion && Votings::outcome($voting, $item) === IMotion::STATUS_ACCEPTED) {
+                    self::addMotionText($doc, $item);
+                }
             }
         }
         if ($settings->promLog) {

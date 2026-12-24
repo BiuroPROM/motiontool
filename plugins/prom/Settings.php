@@ -27,8 +27,18 @@ class Settings extends \app\models\settings\Consultation
     /** The state in force, see Spaces::apply() */
     public ?string $promState = null;
 
-    /** @var array<int, array<string, mixed>> motion ID => deleted document, to be able to restore it */
-    public array $promDeleted = [];
+    /** @var array<int, string> motion ID => state of the document its protocol was downloaded for, see Documents */
+    public array $promExported = [];
+
+    /** When the summary of the votings was downloaded */
+    public ?int $promSummaryAt = null;
+
+    /** When the Zjazd was closed, and when its archive was downloaded; both are needed before it is deleted */
+    public ?int $promClosedAt = null;
+    public ?int $promArchivedAt = null;
+
+    /** @var array<string, int> e-mails about closing and deleting this Zjazd that have been sent */
+    public array $promMails = [];
 
     /** The second date of a Zjazd without quorum on the first one (§ 29 ust. 3) */
     public bool $promSecondDate = false;
