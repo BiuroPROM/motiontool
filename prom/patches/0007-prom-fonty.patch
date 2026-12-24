@@ -1,0 +1,24 @@
+diff --git a/docker/apache-single-container/Dockerfile b/docker/apache-single-container/Dockerfile
+index e66f96bb0..e355a63c7 100644
+--- a/docker/apache-single-container/Dockerfile
++++ b/docker/apache-single-container/Dockerfile
+@@ -50,6 +50,19 @@ FROM minimal AS full
+ 
+ COPY fonts /var/www/html/assets/html2pdf/fonts
+ 
++# Fonts of the website of PROM (SIL Open Font License 1.1), served by the platform itself instead of Google
++ADD --checksum=sha256:3f4591ec7f7cf1763ce7afb6dc8c4c351ae7c942f18ec344491acb231b27a409 \
++    https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.2.tgz /tmp/prom-fonts/inter.tgz
++ADD --checksum=sha256:5d1f34925bac976755fadf9321ff270f98a8d5e8a0d0bad2076dbc330f58446e \
++    https://registry.npmjs.org/@fontsource-variable/schibsted-grotesk/-/schibsted-grotesk-5.3.1.tgz /tmp/prom-fonts/schibsted-grotesk.tgz
++RUN set -e; target=/var/www/html/plugins/prom/assets/fonts; mkdir -p "$target"; cd /tmp/prom-fonts; \
++    for font in inter schibsted-grotesk; do \
++        mkdir "$font"; tar -xzf "$font.tgz" -C "$font" --strip-components=1; \
++        cp "$font/files/$font-latin-wght-normal.woff2" "$font/files/$font-latin-ext-wght-normal.woff2" "$target/"; \
++        cp "$font/LICENSE" "$target/LICENSE-$font.txt"; \
++    done; \
++    chown -R www-data:www-data "$target"; chmod 755 "$target"; chmod 644 "$target"/*; rm -r /tmp/prom-fonts
++
+ RUN apt-get update \
+     && apt-get install -y --no-install-recommends \
+         weasyprint \

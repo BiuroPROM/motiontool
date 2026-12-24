@@ -34,7 +34,8 @@ class Module extends ModuleBase
         $own = [$dom . '<consultationPath:[\w_-]+>/prom' => '/prom/panel/index'];
         foreach (['members', 'prepare', 'presence-start', 'presence-close', 'break', 'options', 'vote-create', 'vote-open', 'vote-close', 'vote-delete',
                      'protocol', 'summary', 'circulations', 'circulation-create', 'circulation-final', 'circulation-cancel',
-                     'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'documents', 'documents-delete', 'documents-restore'] as $action) {
+                     'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'space-archive', 'space-delete',
+                     'documents', 'documents-protocol', 'documents-delete', 'votings-clear'] as $action) {
             $own[$dom . '<consultationPath:[\w_-]+>/prom/' . $action] = '/prom/panel/' . $action;
         }
         return $own + parent::getAllUrlRoutes($urls, $dom, $dommotion, $dommotionOld, $domamend, $domamendOld);
