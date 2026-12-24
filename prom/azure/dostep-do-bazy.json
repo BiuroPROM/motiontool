@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Zawęża dostęp do bazy Platformy PROM z wszystkich usług Azure do adresów, z których łączy się ta aplikacja. Uruchom ponownie po zmianie planu App Service."
+  },
+  "parameters": {
+    "appName": {
+      "type": "string",
+      "defaultValue": "zjazd-prom-test",
+      "metadata": { "description": "Nazwa aplikacji w Azure." }
+    }
+  },
+  "variables": {
+    "dbServer": "[concat('prom-zjazd-db-', uniqueString(resourceGroup().id))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2022-09-01",
+      "name": "dostep-do-bazy-reguly",
+      "properties": {
+        "mode": "Incremental",
+        "expressionEvaluationOptions": { "scope": "inner" },
+        "parameters": {
+          "dbServer": { "value": "[variables('dbServer')]" },
+          "addresses": { "value": "[split(reference(resourceId('Microsoft.Web/sites', parameters('appName')), '2023-12-01').possibleOutboundIpAddresses, ',')]" }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "dbServer": { "type": "string" },
+            "addresses": { "type": "array" }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.DBforMySQL/flexibleServers/firewallRules",
+              "apiVersion": "2024-12-30",
+              "name": "[concat(parameters('dbServer'), '/aplikacja-', replace(parameters('addresses')[copyIndex()], '.', '-'))]",
+              "copy": { "name": "adresyAplikacji", "count": "[length(parameters('addresses'))]", "mode": "serial", "batchSize": 1 },
+              "properties": {
+                "startIpAddress": "[parameters('addresses')[copyIndex()]]",
+                "endIpAddress": "[parameters('addresses')[copyIndex()]]"
+              }
+            },
+            {
+              "type": "Microsoft.DBforMySQL/flexibleServers/firewallRules",
+              "apiVersion": "2024-12-30",
+              "name": "[concat(parameters('dbServer'), '/TylkoUslugiAzure')]",
+              "dependsOn": ["adresyAplikacji"],
+              "properties": {
+                "startIpAddress": "[parameters('addresses')[0]]",
+                "endIpAddress": "[parameters('addresses')[0]]"
+              }
+            }
+          ],
+          "outputs": {
+            "liczbaAdresow": { "type": "int", "value": "[length(parameters('addresses'))]" }
+          }
+        }
+      }
+    }
+  ]
+}
