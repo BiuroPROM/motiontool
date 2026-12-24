@@ -20,10 +20,11 @@ class PanelController extends Base
 
     /** Who may vote and how the space is set up is up to the administration, not to whoever runs the votings */
     private const ADMIN_ONLY = ['members', 'prepare', 'options', 'circulation-create', 'circulation-final', 'circulation-cancel',
-        'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'documents', 'documents-delete', 'documents-restore'];
+        'spaces', 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'space-archive', 'space-delete',
+        'documents', 'documents-protocol', 'documents-delete', 'votings-clear'];
 
     /** What is still possible in a closed Zjazd */
-    private const WHEN_CLOSED = [...self::READ_ONLY, 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada'];
+    private const WHEN_CLOSED = [...self::READ_ONLY, 'space-create', 'space-change', 'space-open', 'space-close', 'space-rada', 'space-archive', 'space-delete'];
 
     public function beforeAction($action): bool
     {
@@ -123,7 +124,8 @@ class PanelController extends Base
             $this->consultation,
             (string)$this->getPostValue('type', ''),
             (string)$this->getPostValue('title', ''),
-            (string)$this->getPostValue('item', '')
+            array_map('strval', array_keys((array)$this->getPostValue('items', []))),
+            $this->getPostValue('together') === '1'
         ));
     }
 
@@ -155,16 +157,16 @@ class PanelController extends Base
         return $this->perform('index', 'Usunięto głosowanie.', fn () => Votings::delete(Votings::find($this->consultation, $this->votingId())));
     }
 
-    private function docx(string $filename, callable $callback): ResponseInterface
+    private function download(string $filename, callable $callback, ?string $backTo = null): ResponseInterface
     {
         try {
             $content = $callback();
         } catch (FormError $e) {
-            return new HtmlErrorResponse(404, $e->getMessage());
+            return $backTo ? $this->perform($backTo, '', fn () => throw $e) : new HtmlErrorResponse(404, $e->getMessage());
         }
         $response = $this->getHttpResponse();
         $response->format = Response::FORMAT_RAW;
-        $response->headers->set('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        $response->headers->set('Content-Type', str_ends_with($filename, '.zip') ? 'application/zip' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         $response->headers->set('Content-Disposition', 'attachment; filename="' . $filename . '"');
         $response->headers->set('Cache-Control', 'private, no-store');
         return new HtmlResponse($content);
@@ -172,12 +174,28 @@ class PanelController extends Base
 
     public function actionProtocol(int $votingId): ResponseInterface
     {
-        return $this->docx('Protokol glosowania ' . $votingId . '.docx', fn (): string => Protocol::forVoting(Votings::find($this->consultation, $votingId), User::getCurrentUser()));
+        return $this->download('Protokol glosowania ' . $votingId . '.docx', fn (): string => Protocol::forVoting(Votings::find($this->consultation, $votingId), User::getCurrentUser()));
     }
 
     public function actionSummary(): ResponseInterface
     {
-        return $this->docx('Projekt protokolu.docx', fn (): string => Protocol::summary($this->consultation, User::getCurrentUser()));
+        return $this->download('Projekt protokolu.docx', function (): string {
+            $content = Protocol::summary($this->consultation, User::getCurrentUser());
+            $settings = Groups::settings($this->consultation);
+            $settings->promSummaryAt = time();
+            Groups::saveSettings($this->consultation, $settings);
+            return $content;
+        });
+    }
+
+    public function actionVotingsClear(): RedirectResponse
+    {
+        return $this->perform('index', 'Usunięto zakończone głosowania.', function (): void {
+            if (Groups::settings($this->consultation)->promMode !== Settings::MODE_RADA) {
+                throw new FormError('Głosowania Zjazdu znikają razem z całym Zjazdem.');
+            }
+            Votings::clear($this->consultation);
+        });
     }
 
     public function actionCirculations(): ResponseInterface
@@ -190,9 +208,9 @@ class PanelController extends Base
 
     public function actionCirculationCreate(): RedirectResponse
     {
-        return $this->perform('circulations', 'Rozpoczęto głosowanie obiegowe. Powiadomienia zostały wysłane.', fn () => Circulation::create(
+        return $this->perform('circulations', 'Rozpoczęto głosowanie obiegowe. Powiadomienia zostały wysłane.', fn () => Circulation::createAll(
             $this->consultation,
-            (int)$this->getPostValue('motionId', 0),
+            array_map('intval', array_keys((array)$this->getPostValue('motions', []))),
             (string)$this->getPostValue('amendUntil', ''),
             (string)$this->getPostValue('amendVoteUntil', ''),
             (string)$this->getPostValue('textUntil', ''),
@@ -263,29 +281,53 @@ class PanelController extends Base
         return $this->perform('spaces', 'Zjazd jest zamknięty. Uczestnicy mogą go nadal czytać.', fn () => Spaces::force($this->managedSpace(), Spaces::CLOSED));
     }
 
+    /** Leads to the Rada, which may be a new space */
     public function actionSpaceRada(): RedirectResponse
     {
-        return $this->perform('spaces', 'Ta przestrzeń jest teraz stałą przestrzenią Rady Reprezentantów.', fn () => Spaces::makeRada($this->managedSpace()));
+        $rada = null;
+        $response = $this->perform('spaces', 'Rada Reprezentantów ma swoją przestrzeń. Sprawdź uczestników i zatwierdź prawo głosu.', function () use (&$rada): void {
+            $rada = Spaces::makeRada($this->managedSpace());
+        });
+        return $rada ? new RedirectResponse(UrlHelper::createUrl('/prom/panel/members', $rada)) : $response;
+    }
+
+    public function actionSpaceArchive(): ResponseInterface
+    {
+        return $this->download('Archiwum Zjazdu.zip', fn (): string => Spaces::archive($this->managedSpace(), User::getCurrentUser()), 'spaces');
+    }
+
+    /** This page may belong to the very Zjazd that is deleted, so it always leads to the Rada */
+    public function actionSpaceDelete(): RedirectResponse
+    {
+        $deleted = false;
+        $response = $this->perform('spaces', 'Zjazd został usunięty.', function () use (&$deleted): void {
+            Spaces::delete($this->managedSpace());
+            $deleted = true;
+        });
+        return $deleted ? new RedirectResponse(UrlHelper::createUrl('/prom/panel/spaces', Spaces::rada($this->site))) : $response;
     }
 
     public function actionDocuments(): ResponseInterface
     {
-        if (!Groups::isPrepared($this->consultation)) {
+        if (!Groups::isPrepared($this->consultation) || Groups::settings($this->consultation)->promMode !== Settings::MODE_RADA) {
             return new RedirectResponse(UrlHelper::createUrl('/prom/panel/index'));
         }
         return new HtmlResponse($this->render('@app/plugins/prom/views/documents'));
     }
 
-    public function actionDocumentsDelete(): RedirectResponse
+    /** @return int[] */
+    private function selectedDocuments(): array
     {
-        return $this->perform('documents', 'Usunięto zaznaczone dokumenty. Możesz je przywrócić na dole strony.', fn () => Documents::delete(
-            $this->consultation,
-            array_map('intval', array_keys((array)$this->getPostValue('document', [])))
-        ));
+        return array_map('intval', array_keys((array)$this->getPostValue('document', [])));
     }
 
-    public function actionDocumentsRestore(): RedirectResponse
+    public function actionDocumentsProtocol(): ResponseInterface
     {
-        return $this->perform('documents', 'Przywrócono dokument.', fn () => Documents::restore($this->consultation, (int)$this->getPostValue('documentId', 0)));
+        return $this->download('Protokol dokumentow.docx', fn (): string => Documents::export($this->consultation, $this->selectedDocuments(), User::getCurrentUser()), 'documents');
+    }
+
+    public function actionDocumentsDelete(): RedirectResponse
+    {
+        return $this->perform('documents', 'Usunięto zaznaczone dokumenty razem z poprawkami i głosami.', fn () => Documents::delete($this->consultation, $this->selectedDocuments()));
     }
 }

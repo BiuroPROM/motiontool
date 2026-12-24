@@ -31,7 +31,7 @@ class VoteTypes
     private const G_RADA = 'Rada Reprezentantów: wszyscy razem';
 
     /**
-     * @return array<string, array{group: string, name: string, basis: string, rule: string, question?: string, amendment?: bool, strict?: bool, hint?: string}>
+     * @return array<string, array{group: string, name: string, basis: string, rule: string, question?: string, amendment?: bool, mixed?: bool, strict?: bool, hint?: string}>
      * rule: izby | izby23 | razem | tajne; strict: the lower quorum of a second date does not apply
      */
     public static function zjazd(): array
@@ -81,6 +81,7 @@ class VoteTypes
     {
         $make = fn (string $name, string $basis, array $more = []): array => ['group' => self::G_RADA, 'name' => $name, 'basis' => $basis, 'rule' => 'razem'] + $more;
         return [
+            'ogolne' => $make('Głosowanie ogólne nad dokumentami', '§ 42 ust. 5 Statutu, § 5 Regulaminu Rady Reprezentantów', ['mixed' => true, 'hint' => 'Możesz zaznaczyć kilka projektów i poprawek naraz.']),
             'stanowisko' => $make('Stanowisko na posiedzeniu', '§ 42 ust. 5 Statutu, § 5 Regulaminu Rady Reprezentantów'),
             'poprawka' => $make('Poprawka do projektu stanowiska', '§ 42 ust. 5 Statutu', ['amendment' => true, 'hint' => 'Statut nie określa trybu dla poprawek. Przyjęto zwykłą większość.']),
             'proceduralne' => $make('Sprawa proceduralna lub porządkowa', 'Regulamin Rady Reprezentantów', ['question' => 'Czy przyjąć wniosek?']),
