@@ -80,6 +80,12 @@ class Docx
             'word/document.xml' => $head . '<w:document ' . $ns . '><w:body>' . $this->body . '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>',
         ];
 
+        return self::zip($files);
+    }
+
+    /** @param array<string, string> $files name => content */
+    public static function zip(array $files): string
+    {
         $path = (string)tempnam(sys_get_temp_dir(), 'prom');
         $zip = new \ZipArchive();
         $zip->open($path, \ZipArchive::OVERWRITE);

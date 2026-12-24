@@ -23,16 +23,16 @@ $day = fn (?string $date): string => $date ? implode('.', array_reverse(explode(
 <section aria-labelledby="promRada">
     <h2 id="promRada" class="h3">Rada Reprezentantów</h2>
     <?php if ($rada) { ?>
-        <p><?= Html::a(Html::encode($rada->title), UrlHelper::createUrl('/consultation/index', $rada)) ?> – stała przestrzeń, zawsze otwarta. Stare dokumenty usuwasz w jej zakładce „Dokumenty”.</p>
+        <p><?= Html::a(Html::encode($rada->title), UrlHelper::createUrl('/consultation/index', $rada)) ?> – główna przestrzeń, zawsze otwarta. Tu powstają projekty, poprawki i stanowiska.</p>
     <?php } else { ?>
-        <p>Rada nie ma jeszcze swojej przestrzeni. Możesz przeznaczyć na nią tę, w której teraz jesteś, o ile nie odbyły się w niej głosowania. Uczestnicy i dokumenty zostaną.</p>
-        <?= $button('space-rada', 'Zmień tę przestrzeń na Radę Reprezentantów', $consultation, 'Zmienić tę przestrzeń na stałą przestrzeń Rady Reprezentantów?') ?>
+        <p>Rada nie ma jeszcze swojej przestrzeni. To główna i stała część platformy. Uczestnicy przejdą z tej przestrzeni<?= $settings->promVotings !== [] ? ', a dokumenty i głosowania zostaną tutaj' : '' ?>.</p>
+        <?= $button('space-rada', 'Utwórz Radę Reprezentantów', $consultation, 'Utworzyć stałą przestrzeń Rady Reprezentantów?') ?>
     <?php } ?>
 </section>
 
 <section aria-labelledby="promZjazdy">
     <h2 id="promZjazdy" class="h3">Zjazdy</h2>
-    <p>Zjazd otwiera się dla uczestników dwa miesiące przed pierwszym dniem, a zamyka dzień po ostatnim o 23:59. Zamknięty można dalej czytać. Trwające głosowanie nigdy nie zostanie przerwane.</p>
+    <p>Zjazd otwiera się dla uczestników dwa miesiące przed pierwszym dniem, a zamyka dzień po ostatnim o 23:59. Dwa tygodnie później znika z platformy razem z dokumentami i głosowaniami, ale tylko wtedy, gdy ktoś z administracji pobrał jego archiwum. Trwające głosowanie nigdy nie zostanie przerwane.</p>
     <?php if ($zjazdy === []) { ?>
         <p>Nie ma jeszcze żadnego Zjazdu.</p>
     <?php } ?>
@@ -48,7 +48,11 @@ $day = fn (?string $date): string => $date ? implode('.', array_reverse(explode(
                     if ($state === Spaces::WAITING) {
                         echo 'Czeka: otworzy się ' . Circulation::format(Spaces::opensAt($data->promFirstDay));
                     } elseif ($state === Spaces::CLOSED) {
-                        echo '<strong>Zamknięty</strong>, tylko do czytania';
+                        $deletesAt = Spaces::deletesAt($zjazd);
+                        $deletion = 'Usunie się sam ' . ($deletesAt ? Circulation::format($deletesAt) : 'po dwóch tygodniach') . '.';
+                        echo '<strong>Zamknięty</strong>, tylko do czytania. ' . ($data->promArchivedAt
+                            ? 'Archiwum pobrano ' . Circulation::format($data->promArchivedAt) . '. ' . $deletion
+                            : (Spaces::isEmpty($zjazd) ? 'Jest pusty. ' . $deletion : '<span class="bad">Pobierz archiwum.</span> Bez tego nie zostanie usunięty.'));
                     } else {
                         echo '<strong class="ok">Otwarty</strong>, ' . ($dated && $data->promForced === null || $dated && time() < Spaces::closesAt($data->promLastDay)
                             ? 'zamknie się ' . Circulation::format(Spaces::closesAt($data->promLastDay)) : 'dopóki go nie zamkniesz');
@@ -60,6 +64,12 @@ $day = fn (?string $date): string => $date ? implode('.', array_reverse(explode(
                 echo $button('space-close', 'Zamknij teraz', $zjazd, 'Zamknąć ten Zjazd? Uczestnicy będą mogli go tylko czytać.');
             } else {
                 echo $button('space-open', 'Otwórz teraz', $zjazd, 'Otworzyć ten Zjazd dla uczestników już teraz?');
+            }
+            if (!Spaces::isEmpty($zjazd)) {
+                echo str_replace('<form ', '<form data-download ', $button('space-archive', 'Pobierz archiwum', $zjazd, 'Pobrać archiwum: projekt protokołu, protokoły głosowań, dokumenty i poprawki?'));
+            }
+            if ($rada && Spaces::deletionProblem($zjazd) === null) {
+                echo str_replace('btn-default', 'btn-danger', $button('space-delete', 'Usuń na stałe', $zjazd, 'Usunąć na stałe ten Zjazd z dokumentami, poprawkami i głosowaniami? Tej operacji nie można cofnąć.'));
             }
             ?>
             <details>
@@ -75,6 +85,14 @@ $day = fn (?string $date): string => $date ? implode('.', array_reverse(explode(
         </div>
     <?php } ?>
 </section>
+
+<script>
+    document.querySelectorAll('form[data-download]').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (!event.defaultPrevented) window.setTimeout(function () { window.location.reload(); }, 3000);
+        });
+    });
+</script>
 
 <?php if ($rada) { ?>
 <section aria-labelledby="promNewZjazd">

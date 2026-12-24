@@ -76,15 +76,20 @@ $button = function (string $action, string $label, string $class, array $fields 
         </select>
         <p class="help-block" id="promTypeHint" aria-live="polite"></p>
     </div>
-    <div class="form-group">
-        <label for="promItem">Dokument lub poprawka</label>
-        <select name="item" id="promItem" class="form-control">
-            <option value="">– bez dokumentu –</option>
-            <?php foreach (Votings::selectableItems($consultation) as $key => $name) { ?>
-                <option value="<?= Html::encode($key) ?>"><?= Html::encode($name) ?></option>
-            <?php } ?>
-        </select>
-    </div>
+    <?php $selectable = Votings::selectableItems($consultation); ?>
+    <fieldset class="form-group" id="promItems">
+        <legend class="promLegend">Dokumenty i poprawki (możesz zaznaczyć kilka)</legend>
+        <?php if ($selectable === []) { ?>
+            <p class="help-block">Nie ma teraz opublikowanych dokumentów, nad którymi można głosować.</p>
+        <?php } ?>
+        <?php foreach ($selectable as $key => $name) { ?>
+            <div class="checkbox"><label><input type="checkbox" name="items[<?= Html::encode($key) ?>]" value="1"> <?= Html::encode($name) ?></label></div>
+        <?php } ?>
+        <div id="promTogether" hidden>
+            <div class="radio"><label><input type="radio" name="together" value="0" checked> Osobny głos na każdą pozycję</label></div>
+            <div class="radio"><label><input type="radio" name="together" value="1"> Jeden głos na wszystkie pozycje razem</label></div>
+        </div>
+    </fieldset>
     <div class="form-group">
         <label for="promTitle">Tytuł (może zostać pusty)</label>
         <input type="text" name="title" id="promTitle" class="form-control" maxlength="140">
@@ -97,6 +102,9 @@ $button = function (string $action, string $label, string $class, array $fields 
     <script>
         document.getElementById('promType').addEventListener('change', function () {
             document.getElementById('promTypeHint').textContent = this.selectedOptions[0].dataset.hint || '';
+        });
+        document.getElementById('promItems').addEventListener('change', function () {
+            document.getElementById('promTogether').hidden = this.querySelectorAll('input[type=checkbox]:checked').length < 2;
         });
     </script>
 </section>
@@ -116,7 +124,6 @@ $button = function (string $action, string $label, string $class, array $fields 
             <tbody>
             <?php foreach ($votings as $voting) {
                 $meta = Votings::meta($voting);
-                $item = Votings::item($voting);
                 $definition = VoteTypes::describe($meta['type'], $settings->promMode);
                 ?>
                 <tr data-voting-id="<?= $voting->id ?>">
@@ -136,16 +143,21 @@ $button = function (string $action, string $label, string $class, array $fields 
                             echo 'gotowe do otwarcia';
                         } elseif ($voting->votingStatus === VotingBlock::STATUS_OPEN) {
                             echo '<strong>otwarte</strong>, oddano: ' . count($voting->getVoterUserIds());
-                        } elseif ($item && isset($meta['results'])) {
-                            $good = in_array(Votings::outcome($voting, $item), [IMotion::STATUS_ACCEPTED, IMotion::STATUS_QUORUM_REACHED], true);
-                            $data = Votings::result($voting, $item);
-                            echo '<strong class="' . ($good ? 'ok' : 'bad') . '">' . Html::encode(Protocol::decision($voting, $item)) . '</strong>';
-                            if ($data->izby && !Module::isPresenceCheck($voting)) {
-                                foreach ($data->izby as $izba => $counts) {
-                                    echo '<br><small>' . Html::encode($izba) . ': ' . $counts['yes'] . ' za, ' . $counts['no'] . ' przeciw, ' . $counts['abstention'] . ' wstrz.</small>';
+                        } elseif (isset($meta['results'])) {
+                            $items = Votings::items($voting);
+                            foreach ($items as $number => $item) {
+                                $good = in_array(Votings::outcome($voting, $item), [IMotion::STATUS_ACCEPTED, IMotion::STATUS_QUORUM_REACHED], true);
+                                $data = Votings::result($voting, $item);
+                                echo $number > 0 ? '<br>' : '';
+                                echo count($items) > 1 ? Html::encode($item instanceof IMotion ? $item->getFormattedTitlePrefix() ?: $item->getTitleWithPrefix() : (string)$item->title) . ': ' : '';
+                                echo '<strong class="' . ($good ? 'ok' : 'bad') . '">' . Html::encode(Protocol::decision($voting, $item)) . '</strong>';
+                                if ($data->izby && !Module::isPresenceCheck($voting)) {
+                                    foreach ($data->izby as $izba => $counts) {
+                                        echo '<br><small>' . Html::encode($izba) . ': ' . $counts['yes'] . ' za, ' . $counts['no'] . ' przeciw, ' . $counts['abstention'] . ' wstrz.</small>';
+                                    }
+                                } elseif (!Module::isPresenceCheck($voting)) {
+                                    echo '<br><small>' . (int)$data->votesYes . ' za, ' . (int)$data->votesNo . ' przeciw, ' . (int)$data->votesAbstention . ' wstrz.</small>';
                                 }
-                            } elseif (!Module::isPresenceCheck($voting)) {
-                                echo '<br><small>' . (int)$data->votesYes . ' za, ' . (int)$data->votesNo . ' przeciw, ' . (int)$data->votesAbstention . ' wstrz.</small>';
                             }
                         }
                         ?></td>
@@ -176,6 +188,14 @@ $button = function (string $action, string $label, string $class, array $fields 
         </table>
         </div>
         <p><?= Html::a($isZjazd ? 'Pobierz projekt protokołu Zjazdu' : 'Pobierz projekt protokołu posiedzenia', UrlHelper::createUrl('/prom/panel/summary'), ['class' => 'btn btn-default', 'id' => 'promSummary']) ?></p>
+        <?php if (!$isZjazd && $isAdmin && ($clearable = count(Votings::clearable($consultation))) > 0) { ?>
+            <p>Zakończonych głosowań proceduralnych i sprawdzeń obecności: <?= $clearable ?>. <?php
+                echo Votings::summaryIsCurrent($consultation)
+                    ? '</p>' . $button('votings-clear', 'Usuń je na stałe', 'btn-danger btn-sm', [], 'Usunąć na stałe zakończone głosowania bez dokumentów? Tej operacji nie można cofnąć.')
+                    : 'Możesz je usunąć po pobraniu projektu protokołu.</p>';
+                ?>
+            <script>document.getElementById('promSummary').addEventListener('click', function () { window.setTimeout(function () { window.location.reload(); }, 3000); });</script>
+        <?php } ?>
     <?php } ?>
 </section>
 

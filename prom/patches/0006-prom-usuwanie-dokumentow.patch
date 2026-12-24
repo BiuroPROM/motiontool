@@ -1,0 +1,31 @@
+diff --git a/models/db/ConsultationLog.php b/models/db/ConsultationLog.php
+index 90a511bd0..967c7b0a0 100644
+--- a/models/db/ConsultationLog.php
++++ b/models/db/ConsultationLog.php
+@@ -74,7 +74,7 @@ class ConsultationLog extends ActiveRecord
+     public const USER_ADD_TO_GROUP          = 48;
+     public const USER_REMOVE_FROM_GROUP     = 49;
+ 
+-    private const MOTION_ACTION_TYPES    = [
++    public const MOTION_ACTION_TYPES    = [
+         self::MOTION_PUBLISH,
+         self::MOTION_WITHDRAW,
+         self::MOTION_DELETE,
+@@ -99,7 +99,7 @@ class ConsultationLog extends ActiveRecord
+         self::MOTION_VOTE_REJECTED,
+     ];
+ 
+-    private const AMENDMENT_ACTION_TYPES = [
++    public const AMENDMENT_ACTION_TYPES = [
+         self::AMENDMENT_PUBLISH,
+         self::AMENDMENT_WITHDRAW,
+         self::AMENDMENT_DELETE,
+@@ -124,7 +124,7 @@ class ConsultationLog extends ActiveRecord
+         self::AMENDMENT_VOTE_REJECTED,
+     ];
+ 
+-    private const VOTING_ACTION_TYPES = [
++    public const VOTING_ACTION_TYPES = [
+         self::VOTING_OPEN,
+         self::VOTING_CLOSE,
+         self::VOTING_DELETE,

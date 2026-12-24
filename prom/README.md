@@ -14,11 +14,12 @@ GitHub Actions buduje z tego obraz `ghcr.io/biuroprom/prom-zjazd`. Głównej ga�
 
 Wszystko, co dotyczy głosowań, robi się w **Panelu PROM** (link w menu). Strony „Votings” programu nie używamy do zakładania ani zamykania głosowań.
 
-1. **Rada i Zjazdy**: pierwsza przestrzeń to stała Rada Reprezentantów. Każdy Zjazd dodaje się w zakładce „Rada i Zjazdy” (nazwa i daty). Otwiera się sam dwa miesiące przed pierwszym dniem, zamyka dzień po ostatnim o 23:59 i zostaje do czytania. Można go też otworzyć albo zamknąć ręcznie. Uczestnicy przechodzą z Rady, prawo głosu zatwierdza się osobno. Stare dokumenty usuwa się (i przywraca) w zakładce „Dokumenty”.
+1. **Rada i Zjazdy**: Rada Reprezentantów to główna, stała przestrzeń. Każdy Zjazd dodaje się w zakładce „Rada i Zjazdy” (nazwa i daty). Otwiera się sam dwa miesiące przed pierwszym dniem i zamyka dzień po ostatnim o 23:59. Dwa tygodnie później jest usuwany na stałe, ale tylko wtedy, gdy ktoś z administracji pobrał jego archiwum (projekt protokołu, protokoły głosowań, dokumenty z poprawkami). Platforma przypomina o tym e-mailem. Uczestnicy przechodzą z Rady, prawo głosu zatwierdza się osobno.
 2. **Uczestnicy**: przypisz kategorię i zatwierdź prawo głosu. Najwyżej jedna osoba z organizacji. Prawo głosu nie przechodzi na kopię przestrzeni, trzeba je zatwierdzić od nowa.
 3. **Sprawdź obecność**: na początku, po każdej przerwie i przed głosowaniem. Delegaci potwierdzają obecność jednym przyciskiem na stronie głównej.
-4. **Dodaj głosowanie**: wybierz rodzaj. Większość, podział na Izby i kworum ustawiają się same.
-5. **Protokół**: do pobrania po każdym głosowaniu, a na końcu projekt protokołu całego Zjazdu.
+4. **Dodaj głosowanie**: wybierz rodzaj i zaznacz jeden lub kilka dokumentów. Większość, podział na Izby i kworum ustawiają się same. Przy kilku pozycjach można głosować osobno albo jednym głosem na wszystkie razem.
+5. **Protokół**: do pobrania po każdym głosowaniu, a na końcu projekt protokołu całego posiedzenia lub Zjazdu.
+6. **Dokumenty** (tylko Rada): przyjętych dokumentów nie trzymamy na platformie. Zaznacz je, pobierz protokół i usuń na stałe. Usunięcie odblokowuje się dopiero po pobraniu protokołu. Usuniętych danych nie da się przywrócić, poza kopią całej bazy w Azure (14 dni).
 
 | Kategoria | Głosuje | Obecność liczona do kworum | Projekty i poprawki |
 | --- | --- | --- | --- |
@@ -32,8 +33,9 @@ Głosowanie obiegowe ma cztery terminy: poprawki, głosowanie nad poprawkami, te
 ## Język i wygląd
 
 - Polskie tłumaczenie: `plugins/prom/messages/pl`. Pojedyncze teksty można zmienić na platformie: Ustawienia → Edytuj teksty.
-- Logo, ikona i font Overpass z księgi znaku PROM: `plugins/prom/assets`. Kolory: poprawka 0002.
-- Zieleń #00B400 jest za jasna na biały tekst i na linki, dlatego przyciski i linki są ciemnozielone (#145214), tak jak na prom.info.pl.
+- Wygląd według nowej strony PROM (prototyp 6): `plugins/prom/assets/prom.css`. Fonty Inter i Schibsted Grotesk (licencja SIL OFL 1.1) trafiają do obrazu przy budowie, strona nie pobiera ich z Google.
+- Nagłówek, menu i kafle „Co chcesz zrobić?”: `plugins/prom/LayoutHooks.php`.
+- Zieleń #00B300 jest za jasna na biały tekst i na linki, dlatego napisy na zielonych przyciskach są ciemne, a linki mają kolor #0A7A37.
 - Nowa strona musi mieć `BASE_LANGUAGE=pl`.
 
 ## Zasady liczenia (decyzje Zarządu z 23 grudnia 2026)

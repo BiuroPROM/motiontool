@@ -25,14 +25,13 @@ $drafts = array_filter($consultation->motions, fn (Motion $motion): bool => $mot
         <p>Najpierw opublikuj projekt stanowiska.</p>
     <?php } else { ?>
         <?= Html::beginForm(UrlHelper::createUrl('/prom/panel/circulation-create'), 'post', ['id' => 'promCirculationCreate']) ?>
-        <div class="form-group">
-            <label for="promMotion">Projekt stanowiska</label>
-            <select name="motionId" id="promMotion" class="form-control" required>
-                <?php foreach ($drafts as $motion) { ?>
-                    <option value="<?= $motion->id ?>"><?= Html::encode($motion->getTitleWithPrefix()) ?></option>
-                <?php } ?>
-            </select>
-        </div>
+        <fieldset class="form-group">
+            <legend class="promLegend">Projekty stanowisk (możesz zaznaczyć kilka)</legend>
+            <?php foreach ($drafts as $motion) { ?>
+                <div class="checkbox"><label><input type="checkbox" name="motions[<?= $motion->id ?>]" value="1" <?= count($drafts) === 1 ? 'checked' : '' ?>> <?= Html::encode($motion->getTitleWithPrefix()) ?></label></div>
+            <?php } ?>
+            <p class="help-block">Przy kilku projektach terminy są wspólne, a powiadomienia, głosowanie i protokół osobne dla każdego.</p>
+        </fieldset>
         <div class="promCards">
             <?php foreach ([
                 'amendUntil' => ['1. Poprawki i uwagi do', 7],

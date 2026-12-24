@@ -12,7 +12,7 @@ use app\plugins\prom\{Circulation, Groups, Spaces, Votings};
 use yii\console\Controller;
 
 /**
- * Opens and closes the spaces of the Zjazdy, moves the circulation votings on and sends reminders. Meant to be run once a minute.
+ * Opens, closes and deletes the spaces of the Zjazdy, moves the circulation votings on and sends reminders. Meant to be run once a minute.
  *
  * @extends Controller<\yii\console\Application>
  */
@@ -38,6 +38,9 @@ class TickController extends Controller
                     Spaces::apply($consultation, time());
                 } catch (FormError) {
                     // A voting is still open; next try in a minute
+                }
+                if (Spaces::cleanUp($consultation, time())) {
+                    continue;
                 }
                 if (Groups::settings($consultation)->promCirculations === []) {
                     continue;

@@ -16,12 +16,13 @@ $layout->addCSS('css/backend.css');
 $layout->addBreadcrumb('Panel PROM');
 $this->title = 'Panel PROM';
 
-$tabs = ['index' => $settings->promMode === Settings::MODE_RADA ? 'Posiedzenie' : 'Obrady', 'members' => 'Uczestnicy i prawo głosu'];
+$manages = Spaces::mayManage($consultation);
 if ($settings->promMode === Settings::MODE_RADA) {
-    $tabs['circulations'] = 'Głosowania obiegowe';
+    $tabs = ($manages ? ['documents' => 'Dokumenty'] : []) + ['index' => 'Głosowania', 'circulations' => 'Głosowania obiegowe', 'members' => 'Uczestnicy i prawo głosu'];
+} else {
+    $tabs = ['index' => 'Obrady', 'members' => 'Uczestnicy i prawo głosu'];
 }
-if (Spaces::mayManage($consultation)) {
-    $tabs['documents'] = 'Dokumenty';
+if ($manages) {
     $tabs['spaces'] = 'Rada i Zjazdy';
 }
 $closed = Spaces::state($consultation) === Spaces::CLOSED;
@@ -37,6 +38,7 @@ $closed = Spaces::state($consultation) === Spaces::CLOSED;
     .promPanel table.table td, .promPanel table.table th { vertical-align: middle; }
     .promPanel .ok { color: #2b7a2b; } .promPanel .bad { color: #b3261e; }
     .promPanel section { margin-top: 28px; }
+    .promPanel .promLegend { font-size: inherit; font-weight: bold; border: 0; margin: 0 0 4px; }
     .promPanel .promDates { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
     .promPanel summary { display: list-item; cursor: pointer; color: #145214; margin: 8px 0; }
     .promPanel .promDates .form-group { margin: 0; } .promPanel .promDates .wide { flex: 1 1 240px; }
